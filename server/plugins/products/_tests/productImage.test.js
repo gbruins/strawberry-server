@@ -164,4 +164,82 @@ describe('Product images: upload', () => {
         expect(cleared.statusCode).to.equal(200);
         expect(cleared.result.data.image_alt).to.equal(null);
     });
+
+    // US2: replace, remove and delete cleanup. Cleanup runs after the response (once the
+    // transaction has committed), so these wait for it rather than asserting straight away.
+    async function eventually(check, ms = 2000) {
+        const until = Date.now() + ms;
+
+        while(!check()) {
+            if(Date.now() > until) {
+                throw new Error('condition not met in time');
+            }
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+    }
+
+    function removeImage(productId, tenantId) {
+        return server.inject({ method: 'DELETE', url: `/api/v1/product/image?id=${productId}`, auth: asTenant(tenantId) });
+    }
+
+    it('replacing a picture keeps only the new pair, at new URLs', async () => {
+        const auth = asTenant(tenantA.tenantId);
+        const first = await upload(tenantA.product.id, multipart(jpeg), { auth });
+        const second = await upload(tenantA.product.id, multipart(jpeg), { auth });
+
+        expect(second.statusCode).to.equal(200);
+        expect(second.result.data.image).to.not.equal(first.result.data.image);
+
+        await eventually(() => storage.objects.size === 2);
+        const kept = [...storage.objects.keys()].map((path) => `https://storage.test/product-images/${path}`).sort();
+        expect(kept).to.equal([second.result.data.image, second.result.data.image_thumb].sort());
+    });
+
+    it('a Storage failure during cleanup still returns 200 with the new picture', async () => {
+        const auth = asTenant(tenantA.tenantId);
+        await upload(tenantA.product.id, multipart(jpeg), { auth });
+        storage.failRemove = true;
+
+        const res = await upload(tenantA.product.id, multipart(jpeg), { auth });
+
+        expect(res.statusCode).to.equal(200);
+        expect((await ownerQuery('products').where({ id: tenantA.product.id }).first('image')).image).to.equal(res.result.data.image);
+    });
+
+    it('DELETE /product/image clears the URLs and empties the folder, and is idempotent', async () => {
+        await upload(tenantA.product.id, multipart(jpeg), { auth: asTenant(tenantA.tenantId) });
+
+        const res = await removeImage(tenantA.product.id, tenantA.tenantId);
+
+        expect(res.statusCode).to.equal(200);
+        expect(res.result.data).to.include({ image: null, image_thumb: null });
+        await eventually(() => storage.objects.size === 0);
+
+        const again = await removeImage(tenantA.product.id, tenantA.tenantId);
+        expect(again.statusCode).to.equal(200);
+    });
+
+    it("DELETE /product/image 404s for another tenant's product and leaves its files", async () => {
+        await upload(tenantA.product.id, multipart(jpeg), { auth: asTenant(tenantA.tenantId) });
+
+        const res = await removeImage(tenantA.product.id, tenantB.tenantId);
+
+        expect(res.statusCode).to.equal(404);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(storage.objects.size).to.equal(2);
+    });
+
+    it('deleting a product removes its pictures', async () => {
+        const [doomed] = await ownerQuery('products')
+            .insert({ tenant_id: tenantA.tenantId, title: 'Seasonal pie', published: true, product_type: tenantA.pizzaType })
+            .returning('id');
+        await upload(doomed.id, multipart(jpeg), { auth: asTenant(tenantA.tenantId) });
+        expect(storage.objects.size).to.equal(2);
+
+        const res = await server.inject({ method: 'DELETE', url: `/api/v1/product?id=${doomed.id}`, auth: asTenant(tenantA.tenantId) });
+
+        expect(res.statusCode).to.equal(200);
+        await eventually(() => storage.objects.size === 0);
+        expect(await ownerQuery('products').where({ id: doomed.id }).first('image', 'image_thumb')).to.equal({ image: null, image_thumb: null });
+    });
 });

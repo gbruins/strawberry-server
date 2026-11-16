@@ -107,3 +107,61 @@ export async function uploadForProduct({ trx = db, tenantId, productId, buffer }
 
     return { product, keepPaths: [paths.card, paths.thumb] };
 }
+
+
+/** Points a product back at no picture. Its files are removed by cleanupFolder after commit. */
+export async function removeForProduct({ trx = db, productId }) {
+    await findLiveProduct(trx, productId);
+
+    const [product] = await trx(tableName)
+        .where({ id: productId })
+        .update({ image: null, image_thumb: null, updated_at: trx.fn.now() })
+        .returning(RETURNED_COLUMNS);
+
+    return product;
+}
+
+
+/**
+ * Deletes every file in a product's folder except `keepPaths`. Best effort: a Storage failure is
+ * logged, never thrown, because the product row is already correct and the next upload's
+ * cleanup sweeps up anything left behind (research #5).
+ */
+export async function cleanupFolder(tenantId, productId, keepPaths = []) {
+    try {
+        const storage = getProductImageStorage();
+        const keep = new Set(keepPaths);
+        const stale = (await storage.listFolder(folderFor(tenantId, productId))).filter((path) => !keep.has(path));
+
+        await storage.removePaths(stale);
+    }
+    catch(err) {
+        global.logger.error('ProductImageService.cleanupFolder - could not delete old pictures', {
+            meta: { tenantId, productId, message: err.message }
+        });
+    }
+}
+
+
+/**
+ * Queues cleanupFolder to run once the response has gone out, and only if the request
+ * succeeded (runQueuedCleanup, registered as onPostResponse in ./index.js). The request's
+ * transaction commits in onPreResponse, so this never deletes files that a rolled-back row
+ * still points at.
+ */
+export function cleanupFolderAfterResponse(request, productId, keepPaths = []) {
+    request.app.productImageCleanup = { tenantId: request.app.tenantId, productId, keepPaths };
+}
+
+
+export function runQueuedCleanup(request, h) {
+    const queued = request.app.productImageCleanup;
+    const response = request.response;
+    const status = response?.isBoom ? response.output.statusCode : response?.statusCode;
+
+    if(queued && status && status < 400) {
+        cleanupFolder(queued.tenantId, queued.productId, queued.keepPaths);
+    }
+
+    return h.continue;
+}
