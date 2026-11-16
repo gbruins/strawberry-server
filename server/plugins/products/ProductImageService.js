@@ -12,6 +12,11 @@ const VARIANTS = {
     thumb: { width: 160, height: 160, quality: 75 }
 };
 
+// SC-003: no picture customers download is over 300 KB. Real photos fit at quality 80. Very
+// detailed ones step down until they fit, and the lowest step is used regardless.
+export const MAX_CARD_BYTES = 300 * 1024;
+const CARD_QUALITY_STEPS = [80, 70, 60, 50];
+
 const ACCEPTED_FORMATS = new Set(['jpeg', 'png', 'webp']);
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -46,13 +51,43 @@ export async function processImage(buffer) {
         .toBuffer();
 
     try {
-        const [card, thumb] = await Promise.all([make(VARIANTS.card), make(VARIANTS.thumb)]);
+        const [card, thumb] = await Promise.all([makeCard(buffer), make(VARIANTS.thumb)]);
         return { card, thumb };
     }
     catch {
         // The header decoded but the image data is corrupt or truncated
         throw Boom.unsupportedMediaType('This picture could not be read', { code: 'image_unsupported_type' });
     }
+}
+
+
+// Rotates and resizes once, then only re-encodes when a quality step is too big
+async function makeCard(buffer) {
+    const { width, height } = VARIANTS.card;
+    const { data, info } = await sharp(buffer)
+        .rotate()
+        .resize(width, height, { fit: 'cover' })
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+
+    const raw = { raw: { width: info.width, height: info.height, channels: info.channels } };
+    let card;
+
+    for(const quality of CARD_QUALITY_STEPS) {
+        card = await sharp(data, raw).webp({ quality }).toBuffer();
+
+        if(card.length <= MAX_CARD_BYTES) {
+            if(quality < 70) {
+                global.logger.info('ProductImageService - very detailed picture, card encoded below quality 70', {
+                    meta: { quality, bytes: card.length }
+                });
+            }
+            return card;
+        }
+    }
+
+    global.logger.warn('ProductImageService - card still over the size target at the lowest quality', { meta: { bytes: card.length } });
+    return card;
 }
 
 
