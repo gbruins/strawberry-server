@@ -2,6 +2,7 @@ import Boom from '@hapi/boom';
 import BaseController from '../base/BaseController.js';
 import ProductService from './ProductService.js';
 import StripeService from '../stripe/StripeService.js';
+import { uploadForProduct } from './ProductImageService.js';
 
 export default class ProductController extends BaseController {
 
@@ -195,6 +196,38 @@ export default class ProductController extends BaseController {
             });
 
             return h.apiSuccess(UpdatedProduct);
+        }
+        catch(err) {
+            if(err.isBoom) {
+                throw err;
+            }
+
+            global.logger.error(err);
+            throw Boom.badImplementation();
+        }
+    }
+
+
+    async uploadImageHandler(request, h) {
+        const file = request.payload?.file;
+
+        if(!Buffer.isBuffer(file) || !file.length) {
+            throw Boom.badRequest('Choose a picture to upload', { code: 'image_missing' });
+        }
+
+        global.logger.info('REQUEST: ProductController.uploadImageHandler', {
+            meta: { id: request.query.id, bytes: file.length }
+        });
+
+        try {
+            const { product } = await uploadForProduct({
+                trx: request.app.trx,
+                tenantId: request.app.tenantId,
+                productId: request.query.id,
+                buffer: file
+            });
+
+            return h.apiSuccess(product);
         }
         catch(err) {
             if(err.isBoom) {

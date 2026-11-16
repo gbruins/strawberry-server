@@ -1,0 +1,109 @@
+import { randomUUID } from 'node:crypto';
+import Boom from '@hapi/boom';
+import sharp from 'sharp';
+import db from '../../db/knex.js';
+import { getProductImageStorage } from './ProductImageStorage.js';
+import { tableName } from './ProductModel.js';
+
+// specs/006-product-images research #3: every upload becomes two WebP variants, auto-rotated
+// from EXIF with metadata stripped. The original isn't kept.
+const VARIANTS = {
+    card: { width: 1200, height: 900, quality: 80 },
+    thumb: { width: 160, height: 160, quality: 75 }
+};
+
+const ACCEPTED_FORMATS = new Set(['jpeg', 'png', 'webp']);
+
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
+const RETURNED_COLUMNS = ['id', 'title', 'description', 'product_type', 'base_price', 'published',
+    'stripe_price_id', 'stripe_product_id', 'stripe_tax_code', 'image', 'image_thumb', 'image_alt',
+    'created_at', 'updated_at'];
+
+
+/**
+ * Checks the file really is a JPEG, PNG or WebP (by its contents, not its name or MIME label)
+ * and returns the card and thumb variants as WebP buffers.
+ */
+export async function processImage(buffer) {
+    let format;
+
+    try {
+        ({ format } = await sharp(buffer).metadata());
+    }
+    catch {
+        format = null;
+    }
+
+    if(!ACCEPTED_FORMATS.has(format)) {
+        throw Boom.unsupportedMediaType('Use a JPEG, PNG or WebP picture', { code: 'image_unsupported_type' });
+    }
+
+    const make = ({ width, height, quality }) => sharp(buffer)
+        .rotate()
+        .resize(width, height, { fit: 'cover' })
+        .webp({ quality })
+        .toBuffer();
+
+    try {
+        const [card, thumb] = await Promise.all([make(VARIANTS.card), make(VARIANTS.thumb)]);
+        return { card, thumb };
+    }
+    catch {
+        // The header decoded but the image data is corrupt or truncated
+        throw Boom.unsupportedMediaType('This picture could not be read', { code: 'image_unsupported_type' });
+    }
+}
+
+
+export function folderFor(tenantId, productId) {
+    return `${tenantId}/${productId}/`;
+}
+
+
+async function findLiveProduct(trx, productId) {
+    const product = await trx(tableName).where({ id: productId }).whereNull('deleted_at').first('id');
+
+    if(!product) {
+        throw Boom.notFound('Product not found');
+    }
+
+    return product;
+}
+
+
+/**
+ * Stores a new picture for a product and points the product at it. Storage is written before
+ * the row, so a failed upload leaves the product's current picture untouched.
+ */
+export async function uploadForProduct({ trx = db, tenantId, productId, buffer }) {
+    await findLiveProduct(trx, productId);
+    const { card, thumb } = await processImage(buffer);
+
+    const storage = getProductImageStorage();
+    const name = randomUUID();
+    const paths = {
+        card: `${folderFor(tenantId, productId)}${name}-card.webp`,
+        thumb: `${folderFor(tenantId, productId)}${name}-thumb.webp`
+    };
+
+    try {
+        await storage.upload(paths.card, card, 'image/webp');
+        await storage.upload(paths.thumb, thumb, 'image/webp');
+    }
+    catch(err) {
+        global.logger.error('ProductImageService.uploadForProduct - storage upload failed', { meta: { productId, message: err.message } });
+        throw Boom.badGateway('The picture could not be stored', { code: 'image_storage_failed' });
+    }
+
+    const [product] = await trx(tableName)
+        .where({ id: productId })
+        .update({
+            image: await storage.publicUrl(paths.card),
+            image_thumb: await storage.publicUrl(paths.thumb),
+            updated_at: trx.fn.now()
+        })
+        .returning(RETURNED_COLUMNS);
+
+    return { product, keepPaths: [paths.card, paths.thumb] };
+}

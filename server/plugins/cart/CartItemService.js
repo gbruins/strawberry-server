@@ -195,7 +195,7 @@ export default class CartItemService extends BaseService {
 
         if(productIds.length) {
             const current = await trx('products')
-                .select('id', 'title', 'base_price')
+                .select('id', 'title', 'base_price', 'image_thumb', 'image_alt')
                 .whereIn('id', productIds)
                 .where('published', true)
                 .whereNull('deleted_at');
@@ -206,7 +206,14 @@ export default class CartItemService extends BaseService {
                     const row = byId.get(item.product?.id);
 
                     if(row) {
-                        item.product = { ...item.product, title: row.title, base_price: row.base_price };
+                        // The thumbnail is for display only, never part of the stored snapshot
+                        item.product = {
+                            ...item.product,
+                            title: row.title,
+                            base_price: row.base_price,
+                            image_thumb: row.image_thumb,
+                            image_alt: row.image_alt
+                        };
                     }
                 });
             });
