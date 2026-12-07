@@ -89,6 +89,57 @@ export default class ServiceService extends BaseService {
     }
 
     /**
+     * carts.service_id and notification_sends.service_id reference this table with no ON
+     * DELETE rule, so a bare delete fails with an FK violation once any cart has touched the
+     * service. Paid orders are financial records (and ServiceStock counts them per service),
+     * and a live checkout hold may still turn into one via the Stripe webhook — refuse the
+     * delete in either case rather than orphaning or rewriting them.
+     */
+    async del(config) {
+        const trx = config.trx || db;
+        const id = config.where?.id;
+
+        if (id) {
+            const blocking = await trx('carts')
+                .where({ service_id: id })
+                .where(function() {
+                    this.whereNotNull('closed_at').orWhere('checkout_expires_at', '>', new Date());
+                })
+                .first('id');
+
+            if (blocking) {
+                throw Boom.conflict('This service has orders and cannot be deleted');
+            }
+        }
+
+        return super.del(config);
+    }
+
+    /**
+     * Runs inside del()'s transaction, after the guard above. Remaining carts are unpaid with
+     * no live hold — reset them the same way CartService.resetIfServiceEnded does, so their
+     * items (chosen against this service's menu/stock) don't carry over to another service.
+     * service_unavailable_products cascades on its own.
+     */
+    async deleteRelations(trx, id) {
+        const cartIds = trx('carts').where({ service_id: id }).select('id');
+
+        await trx('cart_items')
+            .whereIn('cart_id', cartIds)
+            .whereNull('deleted_at')
+            .update({ deleted_at: trx.fn.now() });
+
+        await trx('carts').where({ service_id: id }).update({
+            service_id: null,
+            checkout_expires_at: null,
+            stripe_order_id: null,
+            updated_at: trx.fn.now()
+        });
+
+        await trx('notification_sends').where({ service_id: id }).del();
+    }
+
+    /**
      * Attaches last_notified_at (specs/005-email-open-alerts, FR-007) — derived from
      * notification_sends, not stored on this table (data-model.md). Read-path only: nothing
      * in create()/update() touches this, so creating or editing a service never implies or
