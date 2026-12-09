@@ -97,6 +97,58 @@ export async function getRemaining(service, { now = new Date(), excludeCartId = 
 }
 
 
+/**
+ * Paid pizza lines with a running pizza total per service, in the order they were paid.
+ * The row where `total` first reaches the service's inventory is the moment it sold out.
+ */
+export function paidPizzaRunningTotals(knex) {
+    return pizzaItemsQuery(knex)
+        .whereNotNull('c.closed_at')
+        .select(
+            'c.service_id',
+            'c.closed_at',
+            knex.raw('sum(ci.qty) over (partition by c.service_id order by c.closed_at, ci.id rows between unbounded preceding and current row) as total')
+        );
+}
+
+
+/**
+ * When a service's last pizza was paid for, or null while it isn't fully paid out. Pizzas
+ * held by open checkouts don't count: a hold can still expire and free the pizza.
+ */
+export async function getSoldOutAt(service, knex = db) {
+    if(!(service.inventory_count > 0)) {
+        return null;
+    }
+
+    const row = await knex
+        .from(paidPizzaRunningTotals(knex).where('c.service_id', service.id).as('r'))
+        .where('r.total', '>=', service.inventory_count)
+        .min({ at: 'r.closed_at' })
+        .first();
+
+    return row?.at ? new Date(row.at) : null;
+}
+
+
+/**
+ * The paid pizza ordered most often in a service (ties go to the lowest product id, so the
+ * answer is stable). Null until a pizza has been paid for.
+ */
+export async function getMostClaimedProductId(serviceId, knex = db) {
+    const row = await pizzaItemsQuery(knex)
+        .where('c.service_id', serviceId)
+        .whereNotNull('c.closed_at')
+        .groupByRaw(`ci.product->>'id'`)
+        .select(knex.raw(`ci.product->>'id' as product_id`))
+        .sum({ qty: 'ci.qty' })
+        .orderBy([{ column: 'qty', order: 'desc' }, { column: 'product_id', order: 'asc' }])
+        .first();
+
+    return row?.product_id ?? null;
+}
+
+
 export function openServiceQuery(knex, now) {
     return knex('service')
         .where('start_at', '<=', now)

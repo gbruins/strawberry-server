@@ -27,6 +27,18 @@ export const servicePlugin = {
             },
 
             {
+                method: 'GET',
+                path: '/services/sellouts',
+                handler: (request, h) => Ctrl.selloutsHandler(request, h),
+                options: {
+                    description: 'Gets the fastest sell-outs (time from opening to the last pizza paid)',
+                    auth: {
+                        strategies: ['apiKey', 'adminBearer']
+                    }
+                }
+            },
+
+            {
                 method: 'POST',
                 path: '/services/next/realtime-token',
                 handler: (request, h) => Ctrl.realtimeTokenHandler(request, h),

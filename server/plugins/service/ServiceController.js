@@ -3,6 +3,7 @@ import ServiceService from './ServiceService.js';
 import { buildState } from './ServiceState.js';
 import { signStorefrontRealtimeToken } from './realtimeToken.js';
 import { getServiceAvailability, setServiceUnavailable } from './ServiceAvailability.js';
+import { listFastestSellouts } from './ServiceSellouts.js';
 
 export default class ServiceController extends BaseController {
 
@@ -38,6 +39,13 @@ export default class ServiceController extends BaseController {
         return h.apiSuccess({ realtime_jwt: realtimeJwt, tenant_id: tenantId });
     }
 
+
+
+    // GET /services/sellouts — the storefront's "Fastest sellouts" leaderboard
+    async selloutsHandler(request, h) {
+        const sellouts = await listFastestSellouts({}, request.app.trx);
+        return h.apiSuccess(sellouts);
+    }
 
 
     async getAvailabilityHandler(request, h) {
