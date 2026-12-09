@@ -5,12 +5,27 @@ import {
     getGenericConfig_GET
 } from '../../utils/routeUtils.js';
 import { publishedOnlyForStore, publishedByIdForStore } from './storeVisibility.js';
+import { MAX_IMAGE_BYTES, runQueuedCleanup } from './ProductImageService.js';
+
+// Hapi rejects an oversized upload before the handler runs, so give it the contract's code here
+function tagTooLarge(request, h) {
+    const response = request.response;
+
+    if(response.isBoom && response.output.statusCode === 413) {
+        response.output.payload.data = { code: 'image_too_large' };
+    }
+
+    return h.continue;
+}
 
 export const productPlugin = {
     name: 'productPlugin',
     version: '1.0.0',
     register: async function (server, options) {
         const Ctrl = new ProductController();
+
+        // Deletes replaced or removed picture files after the response, once the row change has committed
+        server.ext('onPostResponse', runQueuedCleanup);
 
         server.route([
             getGenericConfig_SEARCH(Ctrl, {
@@ -63,6 +78,53 @@ export const productPlugin = {
                     },
                     handler: (request, h) => {
                         return Ctrl.updateHandler(request, h);
+                    }
+                }
+            },
+
+            // specs/006-product-images contracts/product-image-api.md. Admin auth only (the
+            // default strategy): the storefront key can never change pictures.
+            {
+                method: 'PUT',
+                path: '/product/image',
+                options: {
+                    description: 'Uploads or replaces a product picture',
+                    validate: {
+                        query: Joi.object({
+                            ...Ctrl.service.getValidationSchemaForId()
+                        })
+                    },
+                    payload: {
+                        output: 'data',
+                        parse: true,
+                        multipart: { output: 'data' },
+                        // The file plus multipart overhead
+                        maxBytes: MAX_IMAGE_BYTES + 64 * 1024
+                    },
+                    plugins: {
+                        'hapi-rate-limit': { pathLimit: false, userPathLimit: 30 }
+                    },
+                    ext: {
+                        onPreResponse: { method: tagTooLarge }
+                    },
+                    handler: (request, h) => {
+                        return Ctrl.uploadImageHandler(request, h);
+                    }
+                }
+            },
+
+            {
+                method: 'DELETE',
+                path: '/product/image',
+                options: {
+                    description: 'Removes a product picture',
+                    validate: {
+                        query: Joi.object({
+                            ...Ctrl.service.getValidationSchemaForId()
+                        })
+                    },
+                    handler: (request, h) => {
+                        return Ctrl.removeImageHandler(request, h);
                     }
                 }
             },

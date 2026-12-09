@@ -19,6 +19,11 @@ export default class ProductModel extends BaseModel {
             stripe_price_id: Joi.string().allow(null),
             stripe_product_id: Joi.string().allow(null),
             stripe_tax_code: Joi.string().allow(null),
+            // Picture URLs: only ever written by ProductImageService (PUT/DELETE /product/image).
+            // ProductService strips them from the add/update schemas.
+            image: Joi.string().allow(null),
+            image_thumb: Joi.string().allow(null),
+            image_alt: Joi.string().max(255).allow(null, ''),
             created_at: Joi.date(),
             updated_at: Joi.date(),
             deleted_at: Joi.date().allow(null)

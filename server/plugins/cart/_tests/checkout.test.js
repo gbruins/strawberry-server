@@ -211,4 +211,28 @@ describe('POST /api/v1/cart/checkout', () => {
         expect(res.result.data.shop).to.include({ name: 'Embedded checkout test tenant', address_line1: '1 Oven Way', address_city: 'Portland' });
         expect(res.result.data.menu.products[0].image).to.equal('https://example.com/pie.jpg');
     });
+
+    // specs/006-product-images FR-011/FR-012: menu alt text and cart thumbnails
+    it('returns image_alt on the menu and image_thumb/image_alt on cart lines', async () => {
+        await ownerQuery('products').where({ id: product.id }).update({
+            image_thumb: 'https://example.com/pie-thumb.webp',
+            image_alt: 'A pie fresh from the oven'
+        });
+
+        const menuRes = await server.inject({ method: 'GET', url: '/api/v1/services/next', headers: authHeader(tenant.apiKey) });
+        expect(menuRes.result.data.menu.products[0].image_alt).to.equal('A pie fresh from the oven');
+
+        const { cartId, cartToken } = await createCartWithItem();
+        const cartRes = await server.inject({
+            method: 'GET',
+            url: `/api/v1/cart?id=${cartId}`,
+            headers: { ...authHeader(tenant.apiKey), 'x-cart-token': cartToken }
+        });
+
+        expect(cartRes.statusCode).to.equal(200);
+        expect(cartRes.result.data.cart_items[0].product).to.include({
+            image_thumb: 'https://example.com/pie-thumb.webp',
+            image_alt: 'A pie fresh from the oven'
+        });
+    });
 });

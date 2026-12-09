@@ -44,6 +44,10 @@ needs undoing, write a new forward migration that reverses it rather than trusti
 
 `tenants` is otherwise SELECT-only to `APP_ROLE` (see the control-plane note below), but an owner can update their own tenant's address fields via `GET /tenant` / `PUT /tenant/address` (`server/plugins/tenant/`) — a column-level `GRANT UPDATE (address_line1, ...)` plus a policy scoped to `id = app_current_tenant_id()` (20261102120400_tenant_address_write.js), not a table-level grant. This is the pattern to copy if a future feature needs a narrow, owner-facing write to an otherwise script-only table: grant only the specific columns, never the whole table.
 
+## Product pictures (selloutPizza/specs/006-product-images)
+
+Pictures are written only by `PUT /product/image` (multipart upload) and `DELETE /product/image`. Both go through `server/plugins/products/ProductImageService.js`, which checks the file contents with `sharp`, makes a 1200×900 card and a 160×160 thumb as WebP, and stores them in the public Supabase Storage bucket `product-images` under `{tenant_id}/{product_id}/`. The URLs go in `products.image` / `products.image_thumb`. `ProductService` strips both from the `POST`/`PUT /product` schemas, so the generic routes can't set them, while `image_alt` stays editable there. Storage writes use `SUPABASE_SERVICE_ROLE_KEY` (server only, never in either SPA) through `ProductImageStorage.js`. It imports supabase-js lazily, because a top-level import leaks tslib globals into every lab run. Tests swap Storage for `products/_tests/fakeProductImageStorage.js` via `setProductImageStorage`. Old files are deleted in `onPostResponse` (`runQueuedCleanup`), only for successful requests, because the request transaction commits in `onPreResponse`: deleting earlier could remove files that a rolled-back row still points at. Create the bucket once per environment with `npm run ensure:image-bucket`.
+
 ## Plugin architecture
 
 Each feature is a plugin under `server/plugins/<name>/`, typically with `Controller`/`Service`/`Model` files extending `server/plugins/base/BaseController.js` / `BaseModel.js`. Routes are registered per-plugin in that plugin's own `index.js`.

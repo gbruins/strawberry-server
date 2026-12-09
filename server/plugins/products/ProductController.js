@@ -2,6 +2,7 @@ import Boom from '@hapi/boom';
 import BaseController from '../base/BaseController.js';
 import ProductService from './ProductService.js';
 import StripeService from '../stripe/StripeService.js';
+import { uploadForProduct, removeForProduct, cleanupFolderAfterResponse } from './ProductImageService.js';
 
 export default class ProductController extends BaseController {
 
@@ -207,6 +208,61 @@ export default class ProductController extends BaseController {
     }
 
 
+    async uploadImageHandler(request, h) {
+        const file = request.payload?.file;
+
+        if(!Buffer.isBuffer(file) || !file.length) {
+            throw Boom.badRequest('Choose a picture to upload', { code: 'image_missing' });
+        }
+
+        global.logger.info('REQUEST: ProductController.uploadImageHandler', {
+            meta: { id: request.query.id, bytes: file.length }
+        });
+
+        try {
+            const { product, keepPaths } = await uploadForProduct({
+                trx: request.app.trx,
+                tenantId: request.app.tenantId,
+                productId: request.query.id,
+                buffer: file
+            });
+
+            // The replaced picture's files go only once the new URLs have committed
+            cleanupFolderAfterResponse(request, product.id, keepPaths);
+
+            return h.apiSuccess(product);
+        }
+        catch(err) {
+            if(err.isBoom) {
+                throw err;
+            }
+
+            global.logger.error(err);
+            throw Boom.badImplementation();
+        }
+    }
+
+
+    async removeImageHandler(request, h) {
+        global.logger.info('REQUEST: ProductController.removeImageHandler', { meta: request.query });
+
+        try {
+            const product = await removeForProduct({ trx: request.app.trx, productId: request.query.id });
+            cleanupFolderAfterResponse(request, product.id);
+
+            return h.apiSuccess(product);
+        }
+        catch(err) {
+            if(err.isBoom) {
+                throw err;
+            }
+
+            global.logger.error(err);
+            throw Boom.badImplementation();
+        }
+    }
+
+
     async deleteHandler(request, h) {
         try {
             global.logger.info(`REQUEST: ProductController.deleteHandler`, {
@@ -217,6 +273,13 @@ export default class ProductController extends BaseController {
                 where: { id: request.query.id },
                 trx: request.app.trx
             });
+
+            // A deleted product's pictures are removed too (spec 006 FR-007). It's a soft delete,
+            // so the row is cleared as well and never points at files that are gone.
+            await request.app.trx('products')
+                .where({ id: request.query.id })
+                .update({ image: null, image_thumb: null });
+            cleanupFolderAfterResponse(request, request.query.id);
 
             // Note: We are not deleting the Product or Price in Stripe, just deactivating them
             // because stripe products can not be deleted if they have any associated prices

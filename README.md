@@ -166,6 +166,28 @@ A service uses one menu, which is an ordered list of products.
 
 Verify with `node --require dotenv/config scripts/checkMenus.js` against a throwaway server on port 10077 (`CORS_ORIGINS` and `SESSION_COOKIE_SECURE=false` are not needed for the script).
 
+## Product pictures (selloutPizza/specs/006-product-images)
+
+Owners upload a picture per product from the admin. The server turns it into a 1200×900 card
+(at most 300 KB) and a 160×160 thumb, both WebP, and stores them in Supabase Storage.
+
+- `PUT /product/image?id=` (admin) takes `multipart/form-data` with one `file` field: JPEG, PNG or
+  WebP, 10 MB or less. Errors carry `data.code`: `image_missing` (400), `image_too_large` (413),
+  `image_unsupported_type` (415). A Storage outage is a 502 and leaves the product unchanged.
+- `DELETE /product/image?id=` (admin) removes the picture. Removing twice is fine.
+- Replacing or removing a picture, or deleting the product, deletes the old files after the
+  response.
+- The menu (`GET /services/next`) returns `image` and `image_alt`. Cart lines return `image_thumb`
+  and `image_alt`.
+
+Setup, once per environment, before deploying a server that has these routes:
+
+1. Set `SUPABASE_SERVICE_ROLE_KEY` (Supabase → Project Settings → API → `service_role`). It's
+   server only: never put it in the admin's or storefront's env.
+2. Create the public bucket: `npm run ensure:image-bucket` (safe to run again).
+
+Without the key the rest of the server works, and picture uploads fail with 502.
+
 ## Email alerts (specs/005-email-open-alerts)
 
 Visitors can leave their email on the storefront to be notified when the shop is next open. Sending

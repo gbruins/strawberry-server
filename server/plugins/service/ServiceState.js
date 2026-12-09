@@ -58,7 +58,7 @@ async function fetchPublishedMenu(service, knex = db) {
         .orderByRaw('smp.ordinal ASC NULLS LAST')
         .orderBy('p.title')
         .select(
-            'p.id', 'p.title', 'p.description', 'p.base_price', 'p.image',
+            'p.id', 'p.title', 'p.description', 'p.base_price', 'p.image', 'p.image_alt',
             // The storefront groups the menu into one section per type, in menu order
             'p.product_type', 'pt.name as type_name',
             knex.raw('coalesce(pt.slug = ?, false) as limited', [PIZZA_SLUG]),
