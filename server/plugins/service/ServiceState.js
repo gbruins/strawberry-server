@@ -1,5 +1,5 @@
 import db from '../../db/knex.js';
-import { getRemaining, joinProductType } from './ServiceStock.js';
+import { getMostClaimedProductId, getRemaining, getSoldOutAt, joinProductType } from './ServiceStock.js';
 import { PIZZA_SLUG } from '../productTypes/builtInProductTypes.js';
 
 const serviceFields = ['id', 'start_at', 'end_at', 'notes', 'inventory_count', 'max_per_order'];
@@ -80,7 +80,8 @@ export async function buildState(now = new Date(), knex = db, tenantId = null) {
         timezone: null,
         shop: null,
         service: null,
-        next_service: null
+        next_service: null,
+        most_claimed_product_id: null
     };
 
     // `tenants` has no tenant_isolation RLS policy (control-plane table, readable by any
@@ -114,6 +115,17 @@ export async function buildState(now = new Date(), knex = db, tenantId = null) {
     state.remaining = await getRemaining(current, { now }, knex);
     state.menu = await fetchPublishedMenu(current, knex);
     state.status = state.remaining > 0 ? 'open' : 'sold_out';
+
+    // Storefront gamification: tonight's final sell-out time (only once every pizza is paid
+    // for, not merely held) and the pizza ordered most so far
+    const [soldOutAt, mostClaimed] = await Promise.all([
+        state.status === 'sold_out' ? getSoldOutAt(current, knex) : null,
+        getMostClaimedProductId(current.id, knex)
+    ]);
+    state.service.sold_out_after_seconds = soldOutAt
+        ? Math.max(0, Math.round((soldOutAt - new Date(current.start_at)) / 1000))
+        : null;
+    state.most_claimed_product_id = mostClaimed;
 
     if(state.status === 'sold_out' && services[1]) {
         state.next_service = publicService(services[1]);
