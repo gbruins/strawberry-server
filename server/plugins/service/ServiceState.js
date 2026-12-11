@@ -84,9 +84,8 @@ export async function buildState(now = new Date(), knex = db, tenantId = null) {
         most_claimed_product_id: null
     };
 
-    // `tenants` has no tenant_isolation RLS policy (control-plane table, readable by any
-    // tenant's connection — research.md #3's third addendum), so the row has to be filtered
-    // explicitly by tenantId rather than relying on RLS the way every other query here does.
+    // `tenants` is RLS-isolated to the request's tenant (20261211130000_tenants_row_isolation.js);
+    // filtering by tenantId as well keeps the intent explicit.
     if (tenantId) {
         const tenant = await knex('tenants').where({ id: tenantId }).first('timezone', 'name', ...SHOP_ADDRESS_FIELDS);
         state.timezone = tenant?.timezone ?? null;

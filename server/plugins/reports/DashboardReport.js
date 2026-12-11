@@ -6,7 +6,7 @@ import { resolveRange } from './reportRange.js';
 // The admin dashboard report (selloutPizza/specs/007-admin-dashboard; contract in
 // contracts/dashboard-report.md, rules in data-model.md). Every figure is computed here from
 // stored rows (constitution I). Queries run in the request's tenant transaction, so RLS scopes
-// every table to the signed-in admin's shop (except `tenants`, read by id). All timestamps leave as UTC ISO strings.
+// every table to the signed-in admin's shop. All timestamps leave as UTC ISO strings.
 //
 // One transaction is one connection, so every statement is a sequential round trip to the
 // database. Sections therefore fetch what they need in as few statements as possible (about
@@ -361,10 +361,10 @@ export async function recentOrdersFor(range, ctx, knex = db) {
  * @param {import('knex').Knex} knex the request's tenant transaction
  */
 export async function buildDashboardReport({ rangeKey, tenantId, now = new Date() }, knex = db) {
-    // `tenants` has no RLS policy (every tenant row is readable by the app role, see
-    // 20251106123100_multi_tenant_foundation.js), so it must be filtered by id explicitly, as
-    // ServiceState.buildState does. Every other table here is scoped by RLS. The same statement
-    // finds where "all time" starts: the first paid order or first service, whichever is earlier.
+    // RLS scopes `tenants` to the request's tenant like every other table here
+    // (20261211130000_tenants_row_isolation.js); the id filter keeps the intent explicit. The
+    // same statement finds where "all time" starts: the first paid order or first service,
+    // whichever is earlier.
     const tenant = await knex('tenants')
         .where({ id: tenantId })
         .first(

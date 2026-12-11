@@ -3,6 +3,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 import BaseService from '../base/BaseService.js';
 import db from '../../db/knex.js';
 import { sha256Hex } from '../../utils/utils.js';
+import { withTenant } from '../../db/withTenant.js';
 
 // Lazily created so a missing SUPABASE_URL doesn't crash module load before T001's project
 // exists — only matters once a request actually presents a bearer token.
@@ -69,7 +70,13 @@ export default class AuthService extends BaseService {
             return { id: payload.sub, ...adminUser, impersonating: false };
         }
 
-        const targetTenant = await db('tenants').select('id').where({ id: impersonateTenantId }).first();
+        // A malformed id is "not a real tenant", not a database cast error
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(impersonateTenantId));
+
+        // `tenants` is RLS-isolated, so look the target up inside its own tenant context
+        const targetTenant = isUuid
+            ? await withTenant(impersonateTenantId, (trx) => trx('tenants').select('id').where({ id: impersonateTenantId }).first())
+            : null;
 
         if (!targetTenant) {
             throw new AdminUserNotFoundError(`X-Tenant-Id ${impersonateTenantId} does not match a real tenant`);
@@ -94,7 +101,8 @@ export default class AuthService extends BaseService {
             return null;
         }
 
-        const tenant = await db('tenants').select('name', 'timezone').where({ id: tenantId }).first();
+        // `tenants` is RLS-isolated: read it inside the tenant's own context
+        const tenant = await withTenant(tenantId, (trx) => trx('tenants').select('name', 'timezone').where({ id: tenantId }).first());
         return tenant || null;
     }
 

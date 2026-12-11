@@ -223,18 +223,8 @@ export const serverExtensionsPlugin = {
                 return h.continue;
             }
 
-            // Suspended tenants are rejected before a transaction is even opened, for both the
-            // admin and storefront paths alike (spec Edge Cases: "what happens when a tenant is
-            // deactivated or suspended") — this is the one place both resolution paths converge
-            // on a single tenantId, so the check lives here rather than duplicated in both
-            // AuthService.verifyAdminToken and AuthService.apiKeyIsValid.
-            const tenantRow = await db('tenants').where({ id: tenantId }).first('status');
-
-            if (tenantRow?.status === 'suspended') {
-                throw Boom.forbidden('This tenant has been suspended');
-            }
-
             const trx = await db.transaction();
+            let tenantRow;
 
             try {
                 // Postgres's SET command does not accept protocol-level bind parameters at all
@@ -243,11 +233,25 @@ export const serverExtensionsPlugin = {
                 // its third argument (true) scopes the setting to the current transaction, the
                 // same as SET LOCAL.
                 await trx.raw('SELECT set_config(?, ?, true)', ['app.current_tenant_id', tenantId]);
+
+                // `tenants` is RLS-isolated (20261211130000_tenants_row_isolation.js), so the
+                // tenant's own row is only visible once the context above is set
+                tenantRow = await trx('tenants').where({ id: tenantId }).first('status');
             }
             catch (err) {
                 await trx.rollback();
                 global.logger.error(err);
                 throw Boom.badImplementation();
+            }
+
+            // Suspended tenants are rejected before any handler runs, for both the admin and
+            // storefront paths alike (spec Edge Cases: "what happens when a tenant is
+            // deactivated or suspended") — this is the one place both resolution paths converge
+            // on a single tenantId, so the check lives here rather than duplicated in both
+            // AuthService.verifyAdminToken and AuthService.apiKeyIsValid.
+            if (tenantRow?.status === 'suspended') {
+                await trx.rollback();
+                throw Boom.forbidden('This tenant has been suspended');
             }
 
             request.app.trx = trx;
