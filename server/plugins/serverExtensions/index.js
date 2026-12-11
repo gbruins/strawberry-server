@@ -69,8 +69,8 @@ export const serverExtensionsPlugin = {
 
         // --- Kitchen station auth: opaque shift-session token, shared-PIN login (Kitchen
         // Display System) --- A sibling scheme to bearer-jwt above, but there's no JWT to
-        // verify here — just an opaque token looked up against kitchen_stations, same
-        // bcrypt-loop-over-all-active-rows shape as apiKeyIsValid. Resolves `role: 'kitchen'`
+        // verify here — just an opaque token whose SHA-256 is looked up through
+        // app_auth_kitchen_session (KitchenStationService.validateSessionToken). Resolves `role: 'kitchen'`
         // credentials with a `tenant_id`, so onPreHandler below (which only ever reads
         // `credentials.tenant_id`, never which strategy produced it) gives this full RLS
         // tenant-isolation for free.

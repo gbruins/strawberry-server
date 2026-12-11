@@ -55,10 +55,9 @@ export default class AuthService extends BaseService {
             audience: process.env.SUPABASE_JWT_AUD || 'authenticated'
         });
 
-        const adminUser = await db('admin_users')
-            .select('tenant_id', 'role', 'is_platform_staff')
-            .where({ id: payload.sub })
-            .first();
+        // admin_users is closed to direct reads; this function returns just this user's row
+        // (20261211140000_lookup_tables_definer_functions.js)
+        const { rows: [adminUser] } = await db.raw('SELECT * FROM app_auth_admin_user(?)', [payload.sub]);
 
         if (!adminUser) {
             throw new AdminUserNotFoundError(`No admin_users row for Supabase user ${payload.sub}`);
@@ -124,11 +123,9 @@ export default class AuthService extends BaseService {
                 return { isValid: false, tenantId: null };
             }
 
-            const candidate = await db('tenant_api_keys')
-                .select('tenant_id', 'key_hash')
-                .whereNull('revoked_at')
-                .where({ lookup_hash: sha256Hex(apiKey) })
-                .first();
+            // tenant_api_keys is closed to direct reads; this function returns just the one
+            // active key with this lookup hash (20261211140000_lookup_tables_definer_functions.js)
+            const { rows: [candidate] } = await db.raw('SELECT * FROM app_auth_api_key(?)', [sha256Hex(apiKey)]);
 
             if (candidate && await bcrypt.compare(apiKey, candidate.key_hash)) {
                 return { isValid: true, tenantId: candidate.tenant_id };
