@@ -40,25 +40,31 @@ export default class KitchenStationService extends BaseService {
      * knowing it alone grants nothing without the PIN — but there's no DB column holding it
      * in plaintext to read back out beyond the row itself).
      *
+     * `generateCode` exists so tests can force a collision.
+     *
      * @returns {Promise<{ id: string, name: string, station_code: string }>}
      */
-    async createStation({ tenantId, name, pin, trx = db }) {
+    async createStation({ tenantId, name, pin, trx = db, generateCode = generateStationCode }) {
         const pinHash = await bcrypt.hash(pin, 10);
 
         // Retried rather than pre-checked-then-inserted: a pre-check has a race between two
-        // concurrent creations picking the same code, same reasoning as apiKeyIsValid's
-        // bcrypt-loop-over-all-rows pattern elsewhere in this codebase preferring correctness
-        // over a theoretically faster lookup. station_code's own UNIQUE constraint
-        // (20261102120200_kitchen_stations.js) is what actually prevents a collision.
+        // concurrent creations picking the same code, and it couldn't see other shops' codes
+        // anyway (RLS). station_code's own UNIQUE constraint (20261102120200_kitchen_stations.js)
+        // is what actually prevents a collision. Each attempt runs in its own savepoint (a knex
+        // transaction inside the request's transaction): a failed insert aborts the whole
+        // Postgres transaction otherwise, so the retry would fail with "current transaction is
+        // aborted" and the request with it.
         for (let attempt = 0; attempt < 5; attempt++) {
-            const stationCode = generateStationCode();
+            const stationCode = generateCode();
 
             try {
-                const [row] = await trx('kitchen_stations')
-                    .insert({ tenant_id: tenantId, name, station_code: stationCode, pin_hash: pinHash })
-                    .returning(['id', 'name', 'station_code']);
+                return await trx.transaction(async (savepoint) => {
+                    const [row] = await savepoint('kitchen_stations')
+                        .insert({ tenant_id: tenantId, name, station_code: stationCode, pin_hash: pinHash })
+                        .returning(['id', 'name', 'station_code']);
 
-                return row;
+                    return row;
+                });
             }
             catch (err) {
                 if (err.code !== UNIQUE_VIOLATION) {
