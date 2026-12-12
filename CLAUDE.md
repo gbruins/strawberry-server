@@ -49,6 +49,18 @@ needs undoing, write a new forward migration that reverses it rather than trusti
 
 Pictures are written only by `PUT /product/image` (multipart upload) and `DELETE /product/image`. Both go through `server/plugins/products/ProductImageService.js`, which checks the file contents with `sharp`, makes a 1200×900 card and a 160×160 thumb as WebP, and stores them in the public Supabase Storage bucket `product-images` under `{tenant_id}/{product_id}/`. The URLs go in `products.image` / `products.image_thumb`. `ProductService` strips both from the `POST`/`PUT /product` schemas, so the generic routes can't set them, while `image_alt` stays editable there. Storage writes use `SUPABASE_SERVICE_ROLE_KEY` (server only, never in either SPA) through `ProductImageStorage.js`. It imports supabase-js lazily, because a top-level import leaks tslib globals into every lab run. Tests swap Storage for `products/_tests/fakeProductImageStorage.js` via `setProductImageStorage`. Old files are deleted in `onPostResponse` (`runQueuedCleanup`), only for successful requests, because the request transaction commits in `onPreResponse`: deleting earlier could remove files that a rolled-back row still points at. Create the bucket once per environment with `npm run ensure:image-bucket`.
 
+## Admin dashboard reports (selloutPizza/specs/007-admin-dashboard)
+
+`GET /reports/dashboard?range=30d|90d|all` (`server/plugins/reports/`, `adminBearer` only, never the store key) returns every figure on the admin home page in one response. Each section is its own function in `DashboardReport.js` (`kpisFor`, `servicesFor`, `topProductsFor`, `funnelFor`, `customersFor`, `timingFor`, `recentOrdersFor`). They run in the request transaction, so RLS scopes them. The exception is `tenants`, which has no RLS policy and is read by `request.app.tenantId`, as `ServiceState.buildState` does. The rules:
+- Revenue is pre-tax: `qty × product->>'base_price'` from the item snapshot. Sales tax is summed separately.
+- Pizza vs other uses the product's *current* type through `joinProductType`, the same rule as inventory.
+- Sell-out time reuses `paidPizzaRunningTotals`, so it always equals `GET /services/sellouts`.
+- Ranges are whole local days in `tenants.timezone` (`reportRange.js`). Everything returned is UTC.
+
+`carts.checkout_started_at` is set once in `createCheckoutForCart` and never cleared (`clearSession` keeps it), so the funnel counts cancelled and expired attempts. `tenants.checkout_tracking_since` is when that recording began; the funnel ignores carts created before it.
+
+`npm run seed:dashboard-demo [-- --owner-email <addr>] [--months 3] [--seed 42]` builds the dev-only shop "Demo Pizza (dashboard)". It refuses any other tenant and `NODE_ENV=production`, and re-running regenerates only that shop's data. `--owner-email` invites an owner so the shop can be opened in the admin.
+
 ## Plugin architecture
 
 Each feature is a plugin under `server/plugins/<name>/`, typically with `Controller`/`Service`/`Model` files extending `server/plugins/base/BaseController.js` / `BaseModel.js`. Routes are registered per-plugin in that plugin's own `index.js`.

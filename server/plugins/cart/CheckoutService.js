@@ -287,6 +287,9 @@ async function createCheckout(cartId, trx = db) {
     await trx('carts').where({ id: cart.id }).update({
         stripe_order_id: session.id,
         checkout_expires_at: holdUntil,
+        // The first attempt only, and never cleared (clearSession leaves it): the dashboard's
+        // checkout funnel counts carts that ever started checkout (specs/007-admin-dashboard)
+        checkout_started_at: trx.raw('coalesce(checkout_started_at, now())'),
         updated_at: trx.fn.now()
     });
 

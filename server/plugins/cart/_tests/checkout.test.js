@@ -146,6 +146,32 @@ describe('POST /api/v1/cart/checkout', () => {
         expect(cart.stripe_order_id).to.startWith('cs_test_');
     });
 
+    // specs/007-admin-dashboard: the funnel counts carts that ever started checkout, so the
+    // first attempt's time must survive a cancel (which clears stripe_order_id) and a retry
+    it('records when checkout first started, and keeps it through a cancel and a retry', { timeout: 30000 }, async () => {
+        const { cartId, cartToken } = await createCartWithItem();
+        const headers = { ...authHeader(tenant.apiKey), 'x-cart-token': cartToken };
+
+        const before = await ownerQuery('carts').where({ id: cartId }).first();
+        expect(before.checkout_started_at).to.be.null();
+
+        await server.inject({ method: 'POST', url: '/api/v1/cart/checkout', headers, payload: { id: cartId } });
+        const started = await ownerQuery('carts').where({ id: cartId }).first();
+        expect(started.checkout_started_at).to.be.a.date();
+
+        const cancel = await server.inject({ method: 'POST', url: '/api/v1/cart/checkout/cancel', headers, payload: { id: cartId } });
+        expect(cancel.statusCode).to.equal(200);
+        const cancelled = await ownerQuery('carts').where({ id: cartId }).first();
+        expect(cancelled.stripe_order_id).to.be.null();
+        expect(cancelled.checkout_started_at).to.equal(started.checkout_started_at);
+
+        const retry = await server.inject({ method: 'POST', url: '/api/v1/cart/checkout', headers, payload: { id: cartId } });
+        expect(retry.statusCode).to.equal(200);
+        const retried = await ownerQuery('carts').where({ id: cartId }).first();
+        expect(retried.stripe_order_id).to.not.equal(started.stripe_order_id);
+        expect(retried.checkout_started_at).to.equal(started.checkout_started_at);
+    });
+
     describe('GET /api/v1/orders/confirmation', () => {
         async function startCheckout() {
             const { cartId, cartToken } = await createCartWithItem();
