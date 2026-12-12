@@ -51,28 +51,38 @@ export async function createTestTenant({ name, product, withApiKey = false } = {
         apiKey = token;
     }
 
-    async function cleanup() {
-        // Generic sweep, not just the fixture's own product row: tests may create their own
-        // carts/cart_items/etc under this tenant (e.g. by hitting real routes) that would
-        // otherwise violate the FK on tenants when it's deleted below.
-        await ownerDb('cart_items').where({ tenant_id: tenant.id }).del();
-        await ownerDb('carts').where({ tenant_id: tenant.id }).del();
-        await ownerDb('service_unavailable_products').where({ tenant_id: tenant.id }).del();
-        await ownerDb('products').where({ tenant_id: tenant.id }).del();
-        await ownerDb('product_types').where({ tenant_id: tenant.id }).del();
-        await ownerDb('notification_sends').where({ tenant_id: tenant.id }).del();
-        await ownerDb('email_subscribers').where({ tenant_id: tenant.id }).del();
-        await ownerDb('tenant_pickup_counters').where({ tenant_id: tenant.id }).del();
-        await ownerDb('tenant_service_activity').where({ tenant_id: tenant.id }).del();
-
-        if (withApiKey) {
-            await ownerDb('tenant_api_keys').where({ tenant_id: tenant.id }).del();
-        }
-
-        await ownerDb('tenants').where({ id: tenant.id }).del();
-    }
+    const cleanup = () => deleteTestTenant(tenant.id);
 
     return { tenantId: tenant.id, pizzaType, product: productRow, apiKey, cleanup };
+}
+
+/**
+ * Deletes a fixture tenant and everything under it. A generic sweep, not just the fixture's
+ * own rows: tests may create their own carts/cart_items/etc under this tenant (e.g. by hitting
+ * real routes) that would otherwise violate the FK on tenants when it's deleted below.
+ * Services and menus are swept too, for fixtures that build a whole open service
+ * (scripts/e2eCheckoutFixture.js); tests that delete their own first are unaffected.
+ */
+export async function deleteTestTenant(tenantId) {
+    await ownerDb('cart_items').where({ tenant_id: tenantId }).del();
+    await ownerDb('carts').where({ tenant_id: tenantId }).del();
+    await ownerDb('service_unavailable_products').where({ tenant_id: tenantId }).del();
+    await ownerDb('service').where({ tenant_id: tenantId }).del();
+    await ownerDb('service_menu_products').where({ tenant_id: tenantId }).del();
+    await ownerDb('service_menus').where({ tenant_id: tenantId }).del();
+    await ownerDb('products').where({ tenant_id: tenantId }).del();
+    await ownerDb('product_types').where({ tenant_id: tenantId }).del();
+    await ownerDb('notification_sends').where({ tenant_id: tenantId }).del();
+    await ownerDb('email_subscribers').where({ tenant_id: tenantId }).del();
+    await ownerDb('tenant_pickup_counters').where({ tenant_id: tenantId }).del();
+    await ownerDb('tenant_service_activity').where({ tenant_id: tenantId }).del();
+    await ownerDb('tenant_api_keys').where({ tenant_id: tenantId }).del();
+    await ownerDb('tenants').where({ id: tenantId }).del();
+}
+
+/** Closes the owner connection, for one-shot scripts (tests let the process exit instead). */
+export function closeOwnerDb() {
+    return ownerDb.destroy();
 }
 
 /**
