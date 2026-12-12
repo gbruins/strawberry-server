@@ -77,6 +77,8 @@ export async function deleteTestTenant(tenantId) {
     await ownerDb('tenant_pickup_counters').where({ tenant_id: tenantId }).del();
     await ownerDb('tenant_service_activity').where({ tenant_id: tenantId }).del();
     await ownerDb('tenant_api_keys').where({ tenant_id: tenantId }).del();
+    await ownerDb('kitchen_stations').where({ tenant_id: tenantId }).del();
+    await ownerDb('admin_users').where({ tenant_id: tenantId }).del();
     await ownerDb('tenants').where({ id: tenantId }).del();
 }
 

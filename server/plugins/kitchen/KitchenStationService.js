@@ -92,16 +92,17 @@ export default class KitchenStationService extends BaseService {
 
 
     /**
-     * Looks up a station by its public code with no tenant context yet (the login request is
-     * the thing that establishes which tenant this is) — relies on kitchen_stations' app_select
-     * RLS policy (20261102120200_kitchen_stations.js), same as AuthService.apiKeyIsValid relies
-     * on tenant_api_keys'. Deliberately runs against the bare `db` connection, never a trx.
+     * Looks up an active station by its public code with no tenant context yet (the login
+     * request is what establishes the tenant). kitchen_stations is closed to reads outside a
+     * tenant's own context, so this goes through app_auth_kitchen_station, which returns only
+     * that one station's id, tenant, name and PIN hash
+     * (20261211140000_lookup_tables_definer_functions.js).
+     *
+     * @returns {Promise<{ id: string, tenant_id: string, name: string, pin_hash: string }|undefined>}
      */
     async findActiveByCode(stationCode) {
-        return db('kitchen_stations')
-            .where({ station_code: stationCode })
-            .whereNull('revoked_at')
-            .first();
+        const { rows } = await db.raw('SELECT * FROM app_auth_kitchen_station(?)', [stationCode]);
+        return rows[0];
     }
 
 
@@ -138,10 +139,12 @@ export default class KitchenStationService extends BaseService {
 
 
     /**
-     * Validates an opaque station_session_token against every active station — same
-     * bcrypt-loop-over-all-rows shape as AuthService.apiKeyIsValid, fine at the handful-of-
-     * stations-per-tenant scale this is built for. Runs with no tenant context (this IS how
-     * tenant context gets resolved for the request), relying on the app_select policy.
+     * Resolves an opaque station_session_token to its station, with no tenant context yet (this
+     * is how the request's tenant gets resolved). Only the token's SHA-256 is stored, so the
+     * lookup is an exact match on that hash through app_auth_kitchen_session, which returns just
+     * that active, unexpired station's id, tenant and name
+     * (20261211140000_lookup_tables_definer_functions.js). The token is 256 random bits, so an
+     * indexed equality on its hash leaks nothing useful by timing.
      *
      * @returns {Promise<{ id: string, tenant_id: string, name: string }|null>}
      */
@@ -150,29 +153,8 @@ export default class KitchenStationService extends BaseService {
             return null;
         }
 
-        const candidates = await db('kitchen_stations')
-            .select('id', 'tenant_id', 'name', 'session_token_hash')
-            .whereNull('revoked_at')
-            .where('session_expires_at', '>', db.fn.now());
-
-        const actual = Buffer.from(hashToken(token), 'hex');
-
-        for (const row of candidates) {
-            if (!row.session_token_hash) {
-                continue;
-            }
-
-            // Same constant-time comparison as CartService.checkToken, for the same reason:
-            // this runs on every kitchen-board request, so a timing side-channel across the
-            // whole loop would be live far more often than the login-only cart token is.
-            const expected = Buffer.from(row.session_token_hash, 'hex');
-
-            if (expected.length === actual.length && crypto.timingSafeEqual(expected, actual)) {
-                return { id: row.id, tenant_id: row.tenant_id, name: row.name };
-            }
-        }
-
-        return null;
+        const { rows } = await db.raw('SELECT * FROM app_auth_kitchen_session(?)', [hashToken(token)]);
+        return rows[0] ?? null;
     }
 
 }

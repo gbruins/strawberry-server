@@ -43,7 +43,7 @@ needs undoing, write a new forward migration that reverses it rather than trusti
 
 ## Owner self-service writes to a control-plane table
 
-`tenants` is otherwise SELECT-only to `APP_ROLE` (see the control-plane note below), but an owner can update their own tenant's address fields via `GET /tenant` / `PUT /tenant/address` (`server/plugins/tenant/`) — a column-level `GRANT UPDATE (address_line1, ...)` plus a policy scoped to `id = app_current_tenant_id()` (20261102120400_tenant_address_write.js), not a table-level grant. This is the pattern to copy if a future feature needs a narrow, owner-facing write to an otherwise script-only table: grant only the specific columns, never the whole table.
+`tenants` is otherwise SELECT-only to `APP_ROLE`, and only its own row (see the RLS section below), but an owner can update their own tenant's address fields via `GET /tenant` / `PUT /tenant/address` (`server/plugins/tenant/`) — a column-level `GRANT UPDATE (address_line1, ...)` plus a policy scoped to `id = app_current_tenant_id()` (20261102120400_tenant_address_write.js), not a table-level grant. This is the pattern to copy if a future feature needs a narrow, owner-facing write to an otherwise script-only table: grant only the specific columns, never the whole table.
 
 ## Product pictures (selloutPizza/specs/006-product-images)
 
@@ -51,7 +51,7 @@ Pictures are written only by `PUT /product/image` (multipart upload) and `DELETE
 
 ## Admin dashboard reports (selloutPizza/specs/007-admin-dashboard)
 
-`GET /reports/dashboard?range=30d|90d|all` (`server/plugins/reports/`, `adminBearer` only, never the store key) returns every figure on the admin home page in one response. Each section is its own function in `DashboardReport.js` (`kpisFor`, `servicesFor`, `topProductsFor`, `funnelFor`, `customersFor`, `timingFor`, `recentOrdersFor`). They run in the request transaction, so RLS scopes them. The exception is `tenants`, which has no RLS policy and is read by `request.app.tenantId`, as `ServiceState.buildState` does. The rules:
+`GET /reports/dashboard?range=30d|90d|all` (`server/plugins/reports/`, `adminBearer` only, never the store key) returns every figure on the admin home page in one response. Each section is its own function in `DashboardReport.js` (`kpisFor`, `servicesFor`, `topProductsFor`, `funnelFor`, `customersFor`, `timingFor`, `recentOrdersFor`). They run in the request transaction, so RLS scopes them, `tenants` included. The rules:
 - Revenue is pre-tax: `qty × product->>'base_price'` from the item snapshot. Sales tax is summed separately.
 - Pizza vs other uses the product's *current* type through `joinProductType`, the same rule as inventory.
 - Sell-out time reuses `paidPizzaRunningTotals`, so it always equals `GET /services/sellouts`.
@@ -70,6 +70,8 @@ Each feature is a plugin under `server/plugins/<name>/`, typically with `Control
 Postgres RLS policies key off `tenant_id` + `app_current_tenant_id()`, a SQL function reading the `app.current_tenant_id` Postgres GUC. That GUC is set per-request-transaction in `server/plugins/serverExtensions/index.js`'s `onPreHandler`, which reads `request.auth.credentials.tenant_id` — **strategy-agnostic**: it doesn't care which auth strategy produced those credentials, so any new auth strategy that resolves a `tenant_id` gets full RLS tenant-isolation for free, with no changes needed to `onPreHandler` itself.
 
 Some tables are "control-plane" and deliberately NOT tenant-isolated (`admin_users`, `tenant_api_keys`, and similarly-shaped lookup tables): they get `ENABLE ROW LEVEL SECURITY` + a SELECT-only `APP_ROLE` policy instead of the `tenant_isolation` policy, because the tenant isn't known yet at the point they're queried (e.g. looking up which tenant an API key or station code belongs to).
+
+`tenants` is NOT one of them: it is isolated by `tenant_self_select` (`id = app_current_tenant_id()`, FORCEd; `20261211130000_tenants_row_isolation.js`), so the app role sees only the request's own tenant row, and nothing on a connection with no tenant set. Read it inside the request transaction (`request.app.trx`), or, before a request has one (auth, `/admin/me`, impersonation), through `withTenant(tenantId, fn)` in `server/db/withTenant.js`. The suspended-tenant check in `onPreHandler` runs inside the request transaction for the same reason. `server/plugins/tenant/_tests/tenantsRls.test.js` proves the isolation on the app connection.
 
 ## Auth strategies (`server/plugins/serverExtensions/index.js`)
 
