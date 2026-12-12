@@ -3,6 +3,7 @@ import Lab from '@hapi/lab';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import db from '../../../db/knex.js';
+import { withTenant } from '../../../db/withTenant.js';
 import { createTestTenant, ownerQuery } from '../../../utils/testHelpers.js';
 import { sha256Hex } from '../../../utils/utils.js';
 
@@ -74,5 +75,52 @@ describe('Tenant lookup functions', () => {
 
         const unknown = await db.raw('select * from app_auth_kitchen_session(?)', ['0'.repeat(64)]);
         expect(unknown.rows).to.equal([]);
+    });
+});
+
+
+// Step 2 (20261211150000_lookup_tables_close_reads.js): the functions above are the only way in
+describe('Lookup tables are closed to direct reads', () => {
+    let a;
+    let b;
+
+    // A direct read must fail or come back empty, never return rows
+    async function readableRows(query) {
+        try {
+            return (await query).length;
+        }
+        catch (err) {
+            expect(err.code).to.equal('42501'); // insufficient_privilege
+            return 0;
+        }
+    }
+
+    before({ timeout: 20000 }, async () => {
+        a = await createTestTenant({ name: `Closed lookups A ${Date.now()}`, withApiKey: true });
+        b = await createTestTenant({ name: `Closed lookups B ${Date.now()}`, withApiKey: true });
+        await ownerQuery('admin_users').insert({ id: crypto.randomUUID(), tenant_id: a.tenantId, role: 'owner', is_platform_staff: false });
+
+        for(const [tenant, code] of [[a, `CA${Date.now() % 1e8}`], [b, `CB${Date.now() % 1e8}`]]) {
+            await ownerQuery('kitchen_stations').insert({ tenant_id: tenant.tenantId, name: 'Pass', station_code: code, pin_hash: bcrypt.hashSync('4321', 4) });
+        }
+    });
+
+    after({ timeout: 20000 }, async () => {
+        await a.cleanup();
+        await b.cleanup();
+    });
+
+    it('cannot read admin_users or tenant_api_keys, with or without a tenant set', async () => {
+        expect(await readableRows(db('admin_users').select('id'))).to.equal(0);
+        expect(await readableRows(db('tenant_api_keys').select('tenant_id'))).to.equal(0);
+        expect(await readableRows(withTenant(a.tenantId, (trx) => trx('admin_users').select('id')))).to.equal(0);
+        expect(await readableRows(withTenant(a.tenantId, (trx) => trx('tenant_api_keys').select('tenant_id')))).to.equal(0);
+    });
+
+    it('shows kitchen stations only to their own shop', async () => {
+        expect(await readableRows(db('kitchen_stations').select('id'))).to.equal(0);
+
+        const mine = await withTenant(a.tenantId, (trx) => trx('kitchen_stations').select('tenant_id'));
+        expect(mine.map((s) => s.tenant_id)).to.equal([a.tenantId]);
     });
 });
