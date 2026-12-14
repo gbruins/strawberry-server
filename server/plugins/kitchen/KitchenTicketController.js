@@ -20,6 +20,8 @@ export default class KitchenTicketController {
                 .select('id', 'pickup_code', 'kitchen_status', 'kitchen_status_updated_at', 'customer_note')
                 .whereNotNull('kitchen_status')
                 .whereNull('deleted_at')
+                // A fully refunded order is not made (specs/008-admin-refunds)
+                .where((q) => q.whereNull('refund_state').orWhere('refund_state', '<>', 'full'))
                 .orderBy('kitchen_status_updated_at', 'asc');
 
             const cartIds = tickets.map((ticket) => ticket.id);

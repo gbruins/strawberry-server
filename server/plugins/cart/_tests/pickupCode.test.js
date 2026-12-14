@@ -18,14 +18,15 @@ async function createCart(server, apiKey) {
     return res.result.data.id;
 }
 
-function paidSession(cartId, sessionId, { email = 'customer@example.com' } = {}) {
+function paidSession(cartId, sessionId, { email = 'customer@example.com', subtotal = 0, tax = 0 } = {}) {
     return {
         id: sessionId,
         client_reference_id: cartId,
         payment_status: 'paid',
         customer_details: { email, name: 'Jane Doe', address: {} },
-        amount_subtotal: 0,
-        total_details: { amount_tax: 0 }
+        amount_subtotal: subtotal,
+        amount_total: subtotal + tax,
+        total_details: { amount_tax: tax }
     };
 }
 
@@ -124,5 +125,17 @@ describe('Pickup code allocation on checkout completion', () => {
         expect(code).to.equal(100);
 
         await ownerQuery('tenant_pickup_counters').where({ tenant_id: tenantA.tenantId, counter_date: '2099-01-01' }).del();
+    });
+
+    // specs/008-admin-refunds: the refund cap is what the customer actually paid
+    it('records the total and subtotal the customer paid', { timeout: 15000 }, async () => {
+        const cartId = await createCart(server, tenantA.apiKey);
+
+        await completeCartFromSession(paidSession(cartId, 'cs_test_paid_total', { subtotal: 5000, tax: 450 }));
+
+        const cart = await getCart(cartId);
+        expect(cart.paid_total).to.equal(5450);
+        expect(cart.paid_subtotal).to.equal(5000);
+        expect(cart.sales_tax).to.equal(450);
     });
 });

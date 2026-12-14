@@ -66,7 +66,7 @@ export default class AuthService extends BaseService {
         // Owners already have exactly one tenant — an X-Tenant-Id header from a non-platform-
         // staff account is simply ignored, never honored, regardless of its value.
         if (adminUser.tenant_id || !adminUser.is_platform_staff || !impersonateTenantId) {
-            return { id: payload.sub, ...adminUser, impersonating: false };
+            return { id: payload.sub, email: payload.email ?? null, ...adminUser, impersonating: false };
         }
 
         // A malformed id is "not a real tenant", not a database cast error
@@ -87,6 +87,7 @@ export default class AuthService extends BaseService {
 
         return {
             id: payload.sub,
+            email: payload.email ?? null,
             tenant_id: impersonateTenantId,
             role: adminUser.role,
             is_platform_staff: true,

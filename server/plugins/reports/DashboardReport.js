@@ -1,6 +1,6 @@
 import db from '../../db/knex.js';
 import { PIZZA_SLUG } from '../productTypes/builtInProductTypes.js';
-import { joinProductType, paidPizzaRunningTotals } from '../service/ServiceStock.js';
+import { joinProductType, paidPizzaRunningTotals, SOLD_QTY } from '../service/ServiceStock.js';
 import { resolveRange } from './reportRange.js';
 
 // The admin dashboard report (selloutPizza/specs/007-admin-dashboard; contract in
@@ -44,6 +44,13 @@ function paidItems(knex) {
         .whereNotNull('c.closed_at');
 }
 
+// Each item's succeeded item refunds (specs/008-admin-refunds): quantity and pre-tax amount
+const ITEM_REFUNDS = `left join lateral (
+    select coalesce(sum(ri.qty), 0) as qty, coalesce(sum(ri.amount), 0) as amount
+    from refund_items ri join refunds r on r.id = ri.refund_id
+    where ri.cart_item_id = ci.id and r.status = 'succeeded'
+) ir on true`;
+
 const paidInPeriod = (query, { from, to }) => query.where('c.closed_at', '>=', from).where('c.closed_at', '<', to);
 
 function serviceStatus(service, now) {
@@ -82,8 +89,15 @@ export async function serviceStatsFor(window, ctx, knex = db) {
             .select(
                 'c.service_id',
                 knex.raw(`sum(${ITEM_REVENUE})::bigint as revenue`),
-                knex.raw('(coalesce(sum(ci.qty) filter (where pt.slug = ?), 0))::int as pizzas_sold', [PIZZA_SLUG])
+                knex.raw(`(coalesce(sum(${SOLD_QTY}) filter (where pt.slug = ?), 0))::int as pizzas_sold`, [PIZZA_SLUG])
             ))
+        // Pre-tax money refunded on each night's orders (specs/008-admin-refunds)
+        .with('refunded', (q) => q.from('refunds as r')
+            .join('carts as c', 'c.id', 'r.cart_id')
+            .modify(paidCartsOfWindow)
+            .where('r.status', 'succeeded')
+            .groupBy('c.service_id')
+            .select('c.service_id', knex.raw('sum(r.amount - r.tax)::bigint as pre_tax')))
         .with('paid', paidPizzaRunningTotals(knex).whereIn('c.service_id', inWindow))
         .with('sold_out', (q) => q.from('paid')
             .join('svc', 'svc.id', 'paid.service_id')
@@ -95,10 +109,11 @@ export async function serviceStatsFor(window, ctx, knex = db) {
         .leftJoin('orders', 'orders.service_id', 'svc.id')
         .leftJoin('items', 'items.service_id', 'svc.id')
         .leftJoin('sold_out', 'sold_out.service_id', 'svc.id')
+        .leftJoin('refunded', 'refunded.service_id', 'svc.id')
         .select(
             'svc.id', 'svc.start_at', 'svc.end_at', 'svc.inventory_count',
             knex.raw('coalesce(orders.orders, 0) as orders'),
-            knex.raw('coalesce(items.revenue, 0) as revenue'),
+            knex.raw('coalesce(items.revenue, 0) - coalesce(refunded.pre_tax, 0) as revenue'),
             knex.raw('coalesce(items.pizzas_sold, 0) as pizzas_sold'),
             'sold_out.sold_out_at'
         )
@@ -125,7 +140,7 @@ export async function kpisFor(periods, ctx, stats, knex = db) {
     const row = await knex('carts as c')
         // Each paid cart's pre-tax revenue and pizza count, from its non-deleted items
         .joinRaw(`left join lateral (
-            select sum(${ITEM_REVENUE}) as revenue, sum(ci.qty) filter (where pt.slug = ?) as pizzas
+            select sum(${ITEM_REVENUE}) as revenue, sum(${SOLD_QTY}) filter (where pt.slug = ?) as pizzas
             from cart_items ci
             left join products p on p.id = (ci.product->>'id')::uuid
             left join product_types pt on pt.value = p.product_type and pt.tenant_id = p.tenant_id
@@ -142,16 +157,37 @@ export async function kpisFor(periods, ctx, stats, knex = db) {
             knex.raw(`coalesce(sum(i.pizzas) filter (where ${inPeriod}), 0)::int as pizzas_${k}`, [p.from, p.to])
         ]));
 
+    // Refunds count in the period they were made (specs/008-admin-refunds, research R8). A fully
+    // refunded order counts in the period of its last refund. One statement for every period.
+    const inRefundPeriod = 'r.created_at >= ? and r.created_at < ?';
+    const refunds = await knex('refunds as r')
+        .where('r.status', 'succeeded')
+        .where('r.created_at', '>=', lo)
+        .where('r.created_at', '<', hi)
+        .first(...periods.flatMap((p, k) => [
+            knex.raw(`coalesce(sum(r.amount) filter (where ${inRefundPeriod}), 0)::bigint as refunds_${k}`, [p.from, p.to]),
+            knex.raw(`coalesce(sum(r.tax) filter (where ${inRefundPeriod}), 0)::bigint as refunds_tax_${k}`, [p.from, p.to]),
+            knex.raw(`(select count(*) from (
+                select c2.id, max(r2.created_at) as last_at from carts c2 join refunds r2 on r2.cart_id = c2.id
+                where c2.refund_state = 'full' and r2.status = 'succeeded' group by c2.id
+            ) f where f.last_at >= ? and f.last_at < ?)::int as fully_refunded_${k}`, [p.from, p.to])
+        ]));
+
     return periods.map((period, k) => {
         const offering = stats.filter((s) => startsIn(s, period) && new Date(s.start_at) <= ctx.now && toInt(s.inventory_count) > 0);
         const pizzasOffered = offering.reduce((sum, s) => sum + toInt(s.inventory_count), 0);
         const soldOfOffered = offering.reduce((sum, s) => sum + toInt(s.pizzas_sold), 0);
         const orders = toInt(row?.[`orders_${k}`]);
         const revenue = toInt(row?.[`revenue_${k}`]);
+        const refunded = toInt(refunds?.[`refunds_${k}`]);
+        const refundedTax = toInt(refunds?.[`refunds_tax_${k}`]);
 
         return {
-            revenue,
-            sales_tax: toInt(row?.[`tax_${k}`]),
+            // Net of refunds; the average order stays on what customers paid per order
+            revenue: revenue - (refunded - refundedTax),
+            sales_tax: toInt(row?.[`tax_${k}`]) - refundedTax,
+            refunds: refunded,
+            fully_refunded_orders: toInt(refunds?.[`fully_refunded_${k}`]),
             orders,
             average_order_value: orders ? Math.round(revenue / orders) : null,
             pizzas_sold: toInt(row?.[`pizzas_${k}`]),
@@ -196,12 +232,14 @@ export function servicesFor(range, ctx, stats) {
  */
 export async function topProductsFor(range, ctx, knex = db) {
     const rows = await paidItems(knex)
+        .joinRaw(ITEM_REFUNDS)
         .modify(paidInPeriod, range)
         .groupByRaw(`ci.product->>'id'`)
         .select(
             knex.raw(`ci.product->>'id' as product_id`),
-            knex.raw('sum(ci.qty)::int as qty'),
-            knex.raw(`sum(${ITEM_REVENUE})::bigint as revenue`),
+            // Net of item refunds (specs/008-admin-refunds)
+            knex.raw('sum(ci.qty - ir.qty)::int as qty'),
+            knex.raw(`sum(${ITEM_REVENUE} - ir.amount)::bigint as revenue`),
             knex.raw('max(p.title) as current_title'),
             knex.raw(`(array_agg(ci.product->>'title' order by ci.created_at desc, ci.id desc))[1] as snapshot_title`),
             knex.raw('coalesce(bool_or(pt.slug = ?), false) as is_pizza', [PIZZA_SLUG])

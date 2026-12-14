@@ -140,7 +140,7 @@ describe('GET /reports/dashboard: access and shape', () => {
         expect(new Date(data.range.from) < new Date(data.range.to)).to.be.true();
         expect(data.range.previous.to).to.equal(data.range.from);
         expect(data.timezone).to.equal('America/Los_Angeles');
-        expect(data.kpis.current).to.equal({ revenue: 0, sales_tax: 0, orders: 0, average_order_value: null, pizzas_sold: 0, pizzas_offered: 0, sell_through: null });
+        expect(data.kpis.current).to.equal({ revenue: 0, sales_tax: 0, refunds: 0, fully_refunded_orders: 0, orders: 0, average_order_value: null, pizzas_sold: 0, pizzas_offered: 0, sell_through: null });
         expect(data.kpis.previous.orders).to.equal(0);
         expect(data.services).to.equal([]);
         expect(data.top_products).to.equal([]);
@@ -219,6 +219,8 @@ describe('GET /reports/dashboard: headline figures (US1)', () => {
         expect(kpis.current).to.equal({
             revenue: 14900,          // 4300 + 6000 + 600 + 2000 + 2000; tax never included
             sales_tax: 1164,         // shown separately
+            refunds: 0,
+            fully_refunded_orders: 0,
             orders: 5,
             average_order_value: 2980,
             pizzas_sold: 7,          // 2 + 3 + 1 + 1; drinks, the hold and the deleted cart excluded
@@ -231,7 +233,7 @@ describe('GET /reports/dashboard: headline figures (US1)', () => {
         const { kpis } = await shop.report();
 
         expect(kpis.previous).to.equal({
-            revenue: 4000, sales_tax: 360, orders: 1, average_order_value: 4000,
+            revenue: 4000, sales_tax: 360, refunds: 0, fully_refunded_orders: 0, orders: 1, average_order_value: 4000,
             pizzas_sold: 2, pizzas_offered: 8, sell_through: 0.25
         });
     });
@@ -604,5 +606,83 @@ describe('GET /reports/dashboard: recent orders (US5)', () => {
         // orders_with_email is a count; what must never appear are fields holding the details themselves
         expect(keys.filter((k) => k.startsWith('billing') || k === 'email' || k.includes('phone') || k.includes('address'))).to.equal([]);
         expect(res.payload).to.not.include('@x.com');
+    });
+});
+
+
+// specs/008-admin-refunds (FR-019, research R8): revenue and tax net of refunds made in the
+// period, fully refunded orders counted, returned pizzas not counted as sold
+describe('GET /reports/dashboard: refunds', () => {
+    let shop;
+
+    async function addRefund(cart, { amount, tax, status = 'succeeded', kind = 'custom', items = [], createdAt }) {
+        const [refund] = await ownerQuery('refunds').insert({
+            tenant_id: shop.tenantId, cart_id: cart.id, kind, source: 'admin', amount, tax, status, created_at: createdAt
+        }).returning('*');
+
+        if (items.length) {
+            await ownerQuery('refund_items').insert(items.map(([cartItem, qty, lineAmount, lineTax]) => ({
+                tenant_id: shop.tenantId, refund_id: refund.id, cart_item_id: cartItem.id, qty, amount: lineAmount, tax: lineTax
+            })));
+        }
+
+        return refund;
+    }
+
+    const itemOf = async (cart, product) => ownerQuery('cart_items').where({ cart_id: cart.id }).whereRaw(`product->>'id' = ?`, [product.id]).first();
+
+    before({ timeout: 30000 }, async () => {
+        shop = await makeShop('Report refunds');
+        const { pizza, drink } = shop;
+        const now = Date.now();
+        const service = await shop.addService({ startAt: new Date(now - 3 * DAY), inventory: 10 });
+        const at = (minutes) => new Date(new Date(service.start_at).getTime() + minutes * MIN);
+        const yesterday = new Date(now - DAY);
+
+        // A: 2 pizzas + a drink ($43.00 + $3.87 tax). Refunded: 1 pizza returned to stock, and $5 goodwill
+        const a = await shop.addCart({ service, items: [[pizza, 2], [drink, 1]], paidAt: at(10), tax: 387 });
+        const aPizza = await itemOf(a, pizza);
+        await ownerQuery('cart_items').where({ id: aPizza.id }).update({ restocked_qty: 1 });
+        await addRefund(a, { kind: 'items', amount: 2180, tax: 180, items: [[aPizza, 1, 2000, 180]], createdAt: yesterday });
+        await addRefund(a, { amount: 500, tax: 41, createdAt: yesterday });
+        await addRefund(a, { amount: 999, tax: 80, status: 'failed', createdAt: yesterday });   // never counted
+        await ownerQuery('carts').where({ id: a.id }).update({ refund_state: 'partial' });
+
+        // B: 1 pizza ($20.00 + $1.80), fully refunded
+        const b = await shop.addCart({ service, items: [[pizza, 1]], paidAt: at(20), tax: 180 });
+        await addRefund(b, { kind: 'full', amount: 2180, tax: 180, items: [[await itemOf(b, pizza), 1, 2000, 180]], createdAt: yesterday });
+        await ownerQuery('carts').where({ id: b.id }).update({ refund_state: 'full' });
+
+        // C: last month ($20.00 + $1.80), $10.00 refunded last month
+        const c = await shop.addCart({ items: [[pizza, 1]], paidAt: new Date(now - 40 * DAY), tax: 180 });
+        await addRefund(c, { amount: 1000, tax: 83, createdAt: new Date(now - 40 * DAY) });
+    });
+
+    it('nets refunds made in the period out of revenue and sales tax, and counts fully refunded orders', async () => {
+        const { kpis } = await shop.report();
+
+        // Paid: $63.00 pre-tax, $5.67 tax. Refunded this period: $48.60, of which $4.01 tax
+        expect(kpis.current).to.include({
+            revenue: 6300 - (4860 - 401),
+            sales_tax: 567 - 401,
+            refunds: 4860,
+            fully_refunded_orders: 1,
+            orders: 2,                     // refunded orders were still paid
+            average_order_value: 3150,     // what customers spent per order, before refunds
+            pizzas_sold: 2                 // 3 sold, 1 returned to stock
+        });
+        expect(kpis.current.sell_through).to.equal(0.2);
+
+        expect(kpis.previous).to.include({ revenue: 2000 - (1000 - 83), sales_tax: 180 - 83, refunds: 1000, fully_refunded_orders: 0 });
+    });
+
+    it('nets refunds out of the night\'s revenue and the product totals', async () => {
+        const data = await shop.report();
+        const [night] = data.services;
+
+        expect(night).to.include({ revenue: 6300 - (4860 - 401), orders: 2, pizzas_sold: 2 });
+
+        const byTitle = Object.fromEntries(data.top_products.map((p) => [p.title, [p.qty, p.revenue]]));
+        expect(byTitle).to.equal({ Margherita: [1, 2000], Lemonade: [1, 300] });
     });
 });

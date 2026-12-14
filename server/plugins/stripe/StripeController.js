@@ -1,6 +1,7 @@
 import Boom from '@hapi/boom';
 import StripeService from './StripeService.js';
 import { completeCartFromSession } from '../cart/CheckoutService.js';
+import { syncFromStripe } from '../refunds/RefundService.js';
 
 export default class StripeController {
 
@@ -133,6 +134,17 @@ export default class StripeController {
             switch(event.type) {
                 case 'checkout.session.completed':
                     await completeCartFromSession(event.data.object);
+                    break;
+
+                // Refunds, made in the admin or directly in Stripe (specs/008-admin-refunds,
+                // research R4): the object is a Charge or a Refund, and both carry the payment
+                // intent, so the app re-reads that payment's refunds from Stripe and records them
+                case 'charge.refunded':
+                case 'charge.refund.updated':
+                case 'refund.created':
+                case 'refund.updated':
+                case 'refund.failed':
+                    await syncFromStripe(event.data.object?.payment_intent);
                     break;
             }
 

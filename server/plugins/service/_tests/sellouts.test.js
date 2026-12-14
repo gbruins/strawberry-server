@@ -1,7 +1,7 @@
 import { expect } from '@hapi/code';
 import Lab from '@hapi/lab';
 import { init } from '../../../index.js';
-import { addProductType, createTestTenant, ownerQuery } from '../../../utils/testHelpers.js';
+import { addProductType, createTestTenant, deleteTestTenant, ownerQuery } from '../../../utils/testHelpers.js';
 
 export const lab = Lab.script();
 const { describe, it, before, after } = lab;
@@ -136,5 +136,50 @@ describe('Sell-out stats', () => {
 
         state = (await getState()).result.data;
         expect(state.service.sold_out_after_seconds).to.equal(12 * 60);
+    });
+});
+
+
+// specs/008-admin-refunds: a pizza a refund returned to stock is available again and doesn't
+// count toward selling out
+describe('Pizzas returned to stock by a refund', () => {
+    let server;
+    let shop;
+
+    const storeHeader = () => ({ Authorization: `Basic ${Buffer.from(`store:${shop.apiKey}`).toString('base64')}` });
+    const getState = async () => (await server.inject({ method: 'GET', url: '/api/v1/services/next', headers: storeHeader() })).result.data;
+
+    before({ timeout: 20000 }, async () => {
+        server = await init();
+        shop = await createTestTenant({ name: `Restock test ${Date.now()}`, withApiKey: true, product: { title: 'Cheese', base_price: 2000 } });
+    });
+
+    after({ timeout: 10000 }, async () => {
+        await deleteTestTenant(shop.tenantId);
+        await server.stop();
+    });
+
+    it('raises what is left and stops the night counting as sold out', { timeout: 20000 }, async () => {
+        const start = new Date(Date.now() - 30 * MIN);
+        const [service] = await ownerQuery('service').insert({
+            tenant_id: shop.tenantId, start_at: start, end_at: new Date(start.getTime() + 3 * 60 * MIN), inventory_count: 2, max_per_order: 4
+        }).returning('*');
+        const [cart] = await ownerQuery('carts').insert({
+            tenant_id: shop.tenantId, service_id: service.id, closed_at: new Date(start.getTime() + 5 * MIN)
+        }).returning('*');
+        const [item] = await ownerQuery('cart_items').insert({
+            tenant_id: shop.tenantId, cart_id: cart.id, qty: 2, product: { id: shop.product.id, title: 'Cheese', base_price: 2000 }
+        }).returning('*');
+
+        let state = await getState();
+        expect(state.remaining).to.equal(0);
+        expect(state.service.sold_out_after_seconds).to.equal(5 * 60);
+
+        await ownerQuery('cart_items').where({ id: item.id }).update({ restocked_qty: 1 });
+
+        state = await getState();
+        expect(state.remaining).to.equal(1);
+        expect(state.status).to.equal('open');
+        expect(state.service.sold_out_after_seconds).to.be.null();
     });
 });

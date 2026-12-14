@@ -64,6 +64,8 @@ export async function createTestTenant({ name, product, withApiKey = false } = {
  * (scripts/e2eCheckoutFixture.js); tests that delete their own first are unaffected.
  */
 export async function deleteTestTenant(tenantId) {
+    await ownerDb('refund_items').where({ tenant_id: tenantId }).del();
+    await ownerDb('refunds').where({ tenant_id: tenantId }).del();
     await ownerDb('cart_items').where({ tenant_id: tenantId }).del();
     await ownerDb('carts').where({ tenant_id: tenantId }).del();
     await ownerDb('service_unavailable_products').where({ tenant_id: tenantId }).del();

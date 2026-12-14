@@ -58,7 +58,13 @@ export default class CartModel extends BaseModel {
             closed_at: Joi.date(),
             service_id: Joi.string().uuid().allow(null),
             checkout_expires_at: Joi.date().allow(null),
-            shipped_at: Joi.date()
+            shipped_at: Joi.date(),
+            // Refunds (specs/008-admin-refunds): read-only here. CartService strips them from the
+            // add/update schemas; only the refunds plugin writes them.
+            paid_total: Joi.number().integer().allow(null),
+            paid_subtotal: Joi.number().integer().allow(null),
+            refunded_total: Joi.number().integer(),
+            refund_state: Joi.string().valid('partial', 'full').allow(null)
         }
     }
 

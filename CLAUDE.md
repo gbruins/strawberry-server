@@ -61,6 +61,23 @@ Pictures are written only by `PUT /product/image` (multipart upload) and `DELETE
 
 `npm run seed:dashboard-demo [-- --owner-email <addr>] [--months 3] [--seed 42]` builds the dev-only shop "Demo Pizza (dashboard)". It refuses any other tenant and `NODE_ENV=production`, and re-running regenerates only that shop's data. `--owner-email` invites an owner so the shop can be opened in the admin.
 
+## Refunds (selloutPizza/specs/008-admin-refunds)
+
+`server/plugins/refunds/` (`adminBearer` only) has three routes: `GET /cart/refunds?id=`, `POST /cart/refund/preview` and `POST /cart/refund`. Refunds can be full, by item, or a custom amount.
+
+- **Who decides amounts.** Every amount is computed in `RefundService.js` from what was actually paid, never taken from the admin.
+  - `carts.paid_total`/`paid_subtotal` come from the Stripe session at payment. Older orders get them from the PaymentIntent the first time they're refunded.
+  - `cart_items.charged_unit_amount` is recorded at checkout, because the cart snapshot's `base_price` can be stale.
+  - The maths is in `refundAmounts.js`. Tax is proportional, and refunding every item adds up to exactly `paid_total`.
+- **Making a refund.** `createRefund` locks the cart row, checks `request_id` for repeats, records the refund as pending, then calls Stripe with the refund's id as the idempotency key. A Stripe refusal is a 409 `stripe_refund_failed` and rolls everything back.
+- **Returning stock.** Only for full and item refunds, only while the service is running, and only for pizzas. It raises `cart_items.restocked_qty`, and every paid-pizza count uses `SOLD_QTY` (`ServiceStock.js`) so returned pizzas are available again.
+- **Order state.** `carts.refunded_total`/`refund_state` change in the same transaction. A fully refunded order leaves the kitchen board.
+- **Email.** The customer email (Postmark `order-refund`, `npm run create-refund-template`) is sent by an `onPostResponse` hook after the commit (`refundEmails.js`), so a rolled-back refund is never emailed.
+- **Refunds made in Stripe.** The webhook handles `charge.refunded`, `charge.refund.updated`, `refund.created`, `refund.updated` and `refund.failed`. `syncFromStripe` finds the cart through `app_payment_intent_cart()` (SECURITY DEFINER), re-reads that payment's refunds from Stripe, and upserts them by Stripe id or `metadata.refund_id`.
+  - **These event types must be enabled on the Stripe webhook endpoint** (test and live).
+- **Tests.** They swap Stripe for `_tests/fakeStripeRefunds.js` with `setStripeRefundClient`, and emails with `setRefundEmailSender`. `_tests/stripeLive.test.js` is the opt-in real test-mode check (`STRIPE_E2E=1`).
+- **Rule.** The generic cart routes can read the refund columns but never write them (`CartService.withoutRefundColumns`).
+
 ## Plugin architecture
 
 Each feature is a plugin under `server/plugins/<name>/`, typically with `Controller`/`Service`/`Model` files extending `server/plugins/base/BaseController.js` / `BaseModel.js`. Routes are registered per-plugin in that plugin's own `index.js`.
