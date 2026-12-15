@@ -154,7 +154,11 @@ export async function kpisFor(periods, ctx, stats, knex = db) {
             knex.raw(`(count(*) filter (where ${inPeriod}))::int as orders_${k}`, [p.from, p.to]),
             knex.raw(`coalesce(sum(c.sales_tax) filter (where ${inPeriod}), 0)::bigint as tax_${k}`, [p.from, p.to]),
             knex.raw(`coalesce(sum(i.revenue) filter (where ${inPeriod}), 0)::bigint as revenue_${k}`, [p.from, p.to]),
-            knex.raw(`coalesce(sum(i.pizzas) filter (where ${inPeriod}), 0)::int as pizzas_${k}`, [p.from, p.to])
+            knex.raw(`coalesce(sum(i.pizzas) filter (where ${inPeriod}), 0)::int as pizzas_${k}`, [p.from, p.to]),
+            // Orders paid in the period that have had any refund, whenever it was made
+            knex.raw(`(count(*) filter (where ${inPeriod} and exists (
+                select 1 from refunds rr where rr.cart_id = c.id and rr.status = 'succeeded'
+            )))::int as refunded_orders_${k}`, [p.from, p.to])
         ]));
 
     // Refunds count in the period they were made (specs/008-admin-refunds, research R8). A fully
@@ -167,6 +171,7 @@ export async function kpisFor(periods, ctx, stats, knex = db) {
         .first(...periods.flatMap((p, k) => [
             knex.raw(`coalesce(sum(r.amount) filter (where ${inRefundPeriod}), 0)::bigint as refunds_${k}`, [p.from, p.to]),
             knex.raw(`coalesce(sum(r.tax) filter (where ${inRefundPeriod}), 0)::bigint as refunds_tax_${k}`, [p.from, p.to]),
+            knex.raw(`(count(*) filter (where ${inRefundPeriod}))::int as refund_count_${k}`, [p.from, p.to]),
             knex.raw(`(select count(*) from (
                 select c2.id, max(r2.created_at) as last_at from carts c2 join refunds r2 on r2.cart_id = c2.id
                 where c2.refund_state = 'full' and r2.status = 'succeeded' group by c2.id
@@ -181,13 +186,21 @@ export async function kpisFor(periods, ctx, stats, knex = db) {
         const revenue = toInt(row?.[`revenue_${k}`]);
         const refunded = toInt(refunds?.[`refunds_${k}`]);
         const refundedTax = toInt(refunds?.[`refunds_tax_${k}`]);
+        const refundedOrders = toInt(row?.[`refunded_orders_${k}`]);
 
         return {
             // Net of refunds; the average order stays on what customers paid per order
             revenue: revenue - (refunded - refundedTax),
+            gross_revenue: revenue,
             sales_tax: toInt(row?.[`tax_${k}`]) - refundedTax,
             refunds: refunded,
+            refund_count: toInt(refunds?.[`refund_count_${k}`]),
             fully_refunded_orders: toInt(refunds?.[`fully_refunded_${k}`]),
+            // Refund rate: of the orders paid in the period, the share refunded at all; and the
+            // pre-tax money refunded in the period as a share of pre-tax revenue before refunds
+            refunded_orders: refundedOrders,
+            refund_rate: orders ? refundedOrders / orders : null,
+            revenue_refunded_share: revenue ? (refunded - refundedTax) / revenue : null,
             orders,
             average_order_value: orders ? Math.round(revenue / orders) : null,
             pizzas_sold: toInt(row?.[`pizzas_${k}`]),
