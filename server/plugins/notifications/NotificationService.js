@@ -122,6 +122,39 @@ export async function sendReceiptEmail({ tenantName, billingEmail, pickupCode, c
 }
 
 /**
+ * Tells a customer their refund is on its way (selloutPizza/specs/008-admin-refunds). Same
+ * transactional-stream/no-tracking choices as sendReceiptEmail. Template "order-refund"
+ * (scripts/createRefundTemplate.js): lists the refunded items, or the owner's reason for a
+ * custom amount.
+ *
+ * @param {{ tenantName: string, billingEmail: string, pickupCode: number, currency: string,
+ *   amount: number, isFull: boolean, items: { name: string, quantity: number }[], reason: string }} args
+ */
+export async function sendRefundEmail({ tenantName, billingEmail, pickupCode, currency, amount, isFull, items, reason }) {
+    if (!process.env.EMAIL_ORDERS) {
+        throw new Error('EMAIL_ORDERS is not set');
+    }
+
+    await getClient().sendEmailWithTemplate({
+        From: process.env.EMAIL_ORDERS,
+        To: billingEmail,
+        TemplateAlias: 'order-refund',
+        TemplateModel: {
+            tenant_name: tenantName,
+            pickup_code: String(pickupCode ?? ''),
+            amount: formatCurrency(amount, currency),
+            is_full: !!isFull,
+            items_heading: items?.length ? 'Refunded items' : '',
+            items: (items || []).map((item) => ({ name: item.name, quantity: item.quantity })),
+            reason: reason || ''
+        },
+        MessageStream: 'outbound',
+        TrackOpens: false,
+        TrackLinks: 'None'
+    });
+}
+
+/**
  * Sends the Kitchen Display System's completion notice — order number (pickup_code) plus where
  * to pick it up — when a kitchen ticket is marked 'completed' (CartController.
  * updateKitchenStatusHandler). Same transactional-stream/no-tracking choices as

@@ -15,6 +15,7 @@
         "seed:dashboard-demo": "node --require dotenv/config ./scripts/seedDashboardDemo.js",
         "resend-invite": "node --require dotenv/config ./scripts/resendInvite.js",
         "create-receipt-template": "node --require dotenv/config ./scripts/createReceiptTemplate.js",
+        "create-refund-template": "node --require dotenv/config ./scripts/createRefundTemplate.js",
         "create-order-ready-template": "node --require dotenv/config ./scripts/createOrderReadyTemplate.js",
         "ensure:image-bucket": "node --require dotenv/config ./scripts/ensureProductImageBucket.js",
         "stripe:listen": "stripe listen --events checkout.session.completed --forward-to https://localhost:10000/api/v1/stripe/webhook",

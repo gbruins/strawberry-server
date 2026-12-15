@@ -15,6 +15,15 @@ export function joinProductType() {
 
 
 /**
+ * How many pizzas a paid item sold: its quantity minus any a refund returned to stock
+ * (selloutPizza/specs/008-admin-refunds). Use it for every paid-pizza count, so a returned pizza
+ * is available again and doesn't count toward selling out. Not for holds or the per-order cap,
+ * which count unpaid carts, where nothing has been returned.
+ */
+export const SOLD_QTY = '(ci.qty - ci.restocked_qty)';
+
+
+/**
  * Only products whose product type is Pizza count toward inventory, holds and
  * the per-order cap. Drinks, sides and anything else are ignored.
  */
@@ -33,8 +42,7 @@ export async function countPaidPizzas(serviceId, knex = db) {
     const row = await pizzaItemsQuery(knex)
         .where('c.service_id', serviceId)
         .whereNotNull('c.closed_at')
-        .sum({ qty: 'ci.qty' })
-        .first();
+        .first(knex.raw(`coalesce(sum(${SOLD_QTY}), 0) as qty`));
 
     return Number(row?.qty || 0);
 }
@@ -107,7 +115,7 @@ export function paidPizzaRunningTotals(knex) {
         .select(
             'c.service_id',
             'c.closed_at',
-            knex.raw('sum(ci.qty) over (partition by c.service_id order by c.closed_at, ci.id rows between unbounded preceding and current row) as total')
+            knex.raw(`sum(${SOLD_QTY}) over (partition by c.service_id order by c.closed_at, ci.id rows between unbounded preceding and current row) as total`)
         );
 }
 
@@ -140,8 +148,7 @@ export async function getMostClaimedProductId(serviceId, knex = db) {
         .where('c.service_id', serviceId)
         .whereNotNull('c.closed_at')
         .groupByRaw(`ci.product->>'id'`)
-        .select(knex.raw(`ci.product->>'id' as product_id`))
-        .sum({ qty: 'ci.qty' })
+        .select(knex.raw(`ci.product->>'id' as product_id`), knex.raw(`sum(${SOLD_QTY}) as qty`))
         .orderBy([{ column: 'qty', order: 'desc' }, { column: 'product_id', order: 'asc' }])
         .first();
 

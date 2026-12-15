@@ -7,6 +7,7 @@ import { touchServiceActivity } from '../service/ServiceActivity.js';
 import { getOfferedProductIds, itemUnavailable } from '../service/ServiceAvailability.js';
 import { allocatePickupCode } from './PickupCodeService.js';
 import { sendReceiptEmail } from '../notifications/NotificationService.js';
+import { getStripeRefundClient } from '../refunds/stripeRefunds.js';
 import {
     HOLD_MARGIN_MS,
     PROVISIONAL_HOLD_MS,
@@ -201,6 +202,9 @@ async function createCheckout(cartId, trx = db) {
     const offeredIds = cart.service_id ? await getOfferedProductIds(cart.service_id, trx) : null;
 
     const lineItems = [];
+    // The unit price Stripe will charge for each cart item, saved with the session below so
+    // refunds price items at what was actually paid (specs/008-admin-refunds, research R1)
+    const chargedUnits = [];
 
     for(const item of cartItems) {
         const product = await ProductSvc.fetchOne({ where: { id: item.product?.id }, trx });
@@ -215,8 +219,10 @@ async function createCheckout(cartId, trx = db) {
 
         if(product.stripe_price_id) {
             lineItems.push({ price: product.stripe_price_id, quantity: item.qty });
+            chargedUnits.push({ id: item.id, unit: await getStripeRefundClient().priceUnitAmount(product.stripe_price_id) });
         }
         else if(Number.isInteger(product.base_price) && product.base_price > 0) {
+            chargedUnits.push({ id: item.id, unit: product.base_price });
             lineItems.push({
                 quantity: item.qty,
                 price_data: {
@@ -292,6 +298,11 @@ async function createCheckout(cartId, trx = db) {
         checkout_started_at: trx.raw('coalesce(checkout_started_at, now())'),
         updated_at: trx.fn.now()
     });
+
+    // The cart is locked until this session is paid or released, so these are what gets paid
+    for(const { id, unit } of chargedUnits) {
+        await trx('cart_items').where({ id }).update({ charged_unit_amount: unit });
+    }
 
     return { client_secret: session.client_secret };
 }
@@ -405,6 +416,9 @@ export async function completeCartFromSession(session) {
         await trx('carts').where({ id: cartId }).whereNull('closed_at').update({
             ...billing,
             sales_tax: salesTax,
+            // What the customer actually paid: the cap for refunds (specs/008-admin-refunds)
+            paid_total: Number.isInteger(session.amount_total) ? session.amount_total : null,
+            paid_subtotal: Number.isInteger(session.amount_subtotal) ? session.amount_subtotal : null,
             currency: session.currency || cart.currency,
             stripe_payment_intent_id: typeof session.payment_intent === 'string'
                 ? session.payment_intent

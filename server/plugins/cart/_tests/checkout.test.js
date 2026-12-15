@@ -172,6 +172,31 @@ describe('POST /api/v1/cart/checkout', () => {
         expect(retried.checkout_started_at).to.equal(started.checkout_started_at);
     });
 
+    // specs/008-admin-refunds (research R1): refunds price items at what Stripe charged, which
+    // is the product's price at checkout, not the snapshot taken when the item was added
+    it('records the unit price charged at checkout, even when the cart snapshot is stale', { timeout: 30000 }, async () => {
+        const { cartId, cartToken } = await createCartWithItem();
+        await ownerQuery('products').where({ id: product.id }).update({ base_price: 1700 });
+
+        try {
+            const res = await server.inject({
+                method: 'POST',
+                url: '/api/v1/cart/checkout',
+                headers: { ...authHeader(tenant.apiKey), 'x-cart-token': cartToken },
+                payload: { id: cartId }
+            });
+            expect(res.statusCode).to.equal(200);
+
+            const items = await ownerQuery('cart_items').where({ cart_id: cartId });
+            expect(items).to.have.length(1);
+            expect(items[0].product.base_price).to.equal(1500);     // the stale snapshot
+            expect(items[0].charged_unit_amount).to.equal(1700);    // what Stripe will charge
+        }
+        finally {
+            await ownerQuery('products').where({ id: product.id }).update({ base_price: 1500 });
+        }
+    });
+
     describe('GET /api/v1/orders/confirmation', () => {
         async function startCheckout() {
             const { cartId, cartToken } = await createCartWithItem();

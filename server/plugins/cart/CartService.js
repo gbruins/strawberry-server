@@ -16,6 +16,18 @@ export default class CartService extends BaseService {
     }
 
 
+    // The refund columns belong to the refunds plugin (Constitution I): the generic cart
+    // routes can read and filter by them but never set them
+    getValidationSchemaForAdd() {
+        return withoutRefundColumns(super.getValidationSchemaForAdd());
+    }
+
+
+    getValidationSchemaForUpdate() {
+        return withoutRefundColumns(super.getValidationSchemaForUpdate());
+    }
+
+
     getValidationSchemaForSearch() {
         const schema = {
             ...super.getValidationSchemaForSearch()
@@ -239,4 +251,15 @@ export default class CartService extends BaseService {
 
         return data;
     }
+}
+
+
+function withoutRefundColumns(schema) {
+    const copy = { ...schema };
+    delete copy.paid_total;
+    delete copy.paid_subtotal;
+    delete copy.refunded_total;
+    delete copy.refund_state;
+
+    return copy;
 }
