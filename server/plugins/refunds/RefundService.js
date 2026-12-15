@@ -1,5 +1,5 @@
 import Boom from '@hapi/boom';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'node:crypto';
 import db from '../../db/knex.js';
 import { withTenant } from '../../db/withTenant.js';
 import { PIZZA_SLUG } from '../productTypes/builtInProductTypes.js';

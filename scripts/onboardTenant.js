@@ -1,7 +1,7 @@
 // dotenv is loaded via `--require dotenv/config` (see package.json's onboard-tenant script),
 // not here — see scripts/makeApiKey.js's comment for why (ESM import hoisting).
 import bcrypt from 'bcryptjs';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'node:crypto';
 import knexLib from 'knex';
 import { createClient } from '@supabase/supabase-js';
 import knexConfig from '../server/knexfile.js';

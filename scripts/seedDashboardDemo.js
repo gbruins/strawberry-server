@@ -15,7 +15,7 @@
 // dotenv is loaded with --require (see package.json): ESM imports are hoisted above any
 // dotenv.config() call, so knexfile.js would read process.env.DB_* too early.
 import bcrypt from 'bcryptjs';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'node:crypto';
 import { fromZonedTime, formatInTimeZone } from 'date-fns-tz';
 import { createClient } from '@supabase/supabase-js';
 import { ownerQuery, closeOwnerDb } from '../server/utils/testHelpers.js';

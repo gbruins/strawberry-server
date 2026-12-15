@@ -1,7 +1,7 @@
 import { expect } from '@hapi/code';
 import Lab from '@hapi/lab';
 import knexLib from 'knex';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { onboardTenant } from '../onboardTenant.js';
 import knexConfig from '../../server/knexfile.js';

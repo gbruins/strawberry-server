@@ -1,6 +1,6 @@
 import knexLib from 'knex';
 import bcrypt from 'bcryptjs';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'node:crypto';
 import knexConfig from '../knexfile.js';
 import { sha256Hex } from './utils.js';
 import { ensureBuiltInProductTypes, nextTypeValue, PIZZA_SLUG } from '../plugins/productTypes/builtInProductTypes.js';

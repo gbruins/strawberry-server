@@ -5,7 +5,7 @@
 // to the wrong database instead of failing loudly, since DB_USER undefined still resolves to
 // some default). This matches every other script in this repo (knex:migrate, knex:seed, dev).
 import bcrypt from 'bcryptjs';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'node:crypto';
 import knexLib from 'knex';
 import knexConfig from '../server/knexfile.js';
 import { sha256Hex } from '../server/utils/utils.js';
