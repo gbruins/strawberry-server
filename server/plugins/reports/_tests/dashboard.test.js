@@ -140,7 +140,7 @@ describe('GET /reports/dashboard: access and shape', () => {
         expect(new Date(data.range.from) < new Date(data.range.to)).to.be.true();
         expect(data.range.previous.to).to.equal(data.range.from);
         expect(data.timezone).to.equal('America/Los_Angeles');
-        expect(data.kpis.current).to.equal({ revenue: 0, sales_tax: 0, refunds: 0, fully_refunded_orders: 0, orders: 0, average_order_value: null, pizzas_sold: 0, pizzas_offered: 0, sell_through: null });
+        expect(data.kpis.current).to.equal({ revenue: 0, gross_revenue: 0, sales_tax: 0, refunds: 0, refund_count: 0, fully_refunded_orders: 0, refunded_orders: 0, refund_rate: null, revenue_refunded_share: null, orders: 0, average_order_value: null, pizzas_sold: 0, pizzas_offered: 0, sell_through: null });
         expect(data.kpis.previous.orders).to.equal(0);
         expect(data.services).to.equal([]);
         expect(data.top_products).to.equal([]);
@@ -219,8 +219,13 @@ describe('GET /reports/dashboard: headline figures (US1)', () => {
         expect(kpis.current).to.equal({
             revenue: 14900,          // 4300 + 6000 + 600 + 2000 + 2000; tax never included
             sales_tax: 1164,         // shown separately
+            gross_revenue: 14900,
             refunds: 0,
+            refund_count: 0,
             fully_refunded_orders: 0,
+            refunded_orders: 0,
+            refund_rate: 0,
+            revenue_refunded_share: 0,
             orders: 5,
             average_order_value: 2980,
             pizzas_sold: 7,          // 2 + 3 + 1 + 1; drinks, the hold and the deleted cart excluded
@@ -233,7 +238,7 @@ describe('GET /reports/dashboard: headline figures (US1)', () => {
         const { kpis } = await shop.report();
 
         expect(kpis.previous).to.equal({
-            revenue: 4000, sales_tax: 360, refunds: 0, fully_refunded_orders: 0, orders: 1, average_order_value: 4000,
+            revenue: 4000, gross_revenue: 4000, sales_tax: 360, refunds: 0, refund_count: 0, fully_refunded_orders: 0, refunded_orders: 0, refund_rate: 0, revenue_refunded_share: 0, orders: 1, average_order_value: 4000,
             pizzas_sold: 2, pizzas_offered: 8, sell_through: 0.25
         });
     });
@@ -674,6 +679,22 @@ describe('GET /reports/dashboard: refunds', () => {
         expect(kpis.current.sell_through).to.equal(0.2);
 
         expect(kpis.previous).to.include({ revenue: 2000 - (1000 - 83), sales_tax: 180 - 83, refunds: 1000, fully_refunded_orders: 0 });
+    });
+
+    // Refunds card and refund rate (owner request after spec 008)
+    it('counts refunds, and the share of orders and of revenue refunded', async () => {
+        const { kpis } = await shop.report();
+
+        expect(kpis.current).to.include({
+            gross_revenue: 6300,           // pre-tax paid this period, before refunds
+            refund_count: 3,               // the failed refund doesn't count
+            refunded_orders: 2,            // both orders paid this period had a refund
+            refund_rate: 1
+        });
+        expect(kpis.current.revenue_refunded_share).to.equal((4860 - 401) / 6300);
+
+        expect(kpis.previous).to.include({ gross_revenue: 2000, refund_count: 1, refunded_orders: 1, refund_rate: 1 });
+        expect(kpis.previous.revenue_refunded_share).to.equal((1000 - 83) / 2000);
     });
 
     it('nets refunds out of the night\'s revenue and the product totals', async () => {
