@@ -3,10 +3,15 @@
 // be told to fail the next refund, leave it pending, or report refunds made "in the Stripe
 // dashboard" so the webhook sync can be tested without the network.
 
+import { randomUUID } from 'node:crypto';
+
 export function makeFakeStripeRefunds({ amountReceived = {}, prices = {} } = {}) {
     const calls = [];
     const byKey = new Map();
     const refundsByIntent = new Map();
+    // stripe_refund_id is unique across the table, so ids must not repeat between runs: a run whose
+    // cleanup never ran would otherwise make every later run collide with its leftover rows.
+    const run = randomUUID().slice(0, 8);
     let seq = 0;
     let failNext = null;
     let nextStatus = 'succeeded';
@@ -35,7 +40,7 @@ export function makeFakeStripeRefunds({ amountReceived = {}, prices = {} } = {})
             }
 
             const refund = remember(paymentIntent, {
-                id: `re_fake_${++seq}`,
+                id: `re_fake_${run}_${++seq}`,
                 object: 'refund',
                 amount,
                 payment_intent: paymentIntent,
@@ -78,7 +83,7 @@ export function makeFakeStripeRefunds({ amountReceived = {}, prices = {} } = {})
         /** A refund someone made in the Stripe dashboard (no metadata from us). */
         addDashboardRefund(paymentIntent, amount, status = 'succeeded') {
             return remember(paymentIntent, {
-                id: `re_fake_${++seq}`,
+                id: `re_fake_${run}_${++seq}`,
                 object: 'refund',
                 amount,
                 payment_intent: paymentIntent,
