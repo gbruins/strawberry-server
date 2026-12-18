@@ -17,7 +17,7 @@ function getClient() {
     return new postmark.ServerClient(process.env.POSTMARK_API_KEY, { timeout: 10 });
 }
 
-function formatWindow(service, timezone) {
+export function formatWindow(service, timezone) {
     const fmt = 'EEEE, MMMM d \'at\' h:mm a zzz';
     const start = formatInTimeZone(new Date(service.start_at), timezone, fmt);
 

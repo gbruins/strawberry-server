@@ -1,11 +1,62 @@
 import Boom from '@hapi/boom';
 import { sendOpeningNotification } from './NotificationService.js';
+import { openingPushPayload, sendPush } from '../pushSubscriptions/PushService.js';
+
+// Logged, not thrown: a PARTIAL failure (some recipients bounced/rejected, others succeeded)
+// still counts as a real send for the ones that succeeded. A whole-batch failure (Postmark
+// down) counts as zero successes, so push can still go out.
+async function sendEmails({ service, tenant, recipients }) {
+    if (!recipients.length) {
+        return { successCount: 0 };
+    }
+
+    try {
+        const results = await sendOpeningNotification({ service, tenant, recipients });
+        const failures = results.filter((r) => !r.success);
+
+        if (failures.length) {
+            global.logger.error('Notification email had failures', { meta: failures });
+        }
+
+        return { successCount: results.length - failures.length };
+    }
+    catch (err) {
+        global.logger.error(err);
+        return { successCount: 0 };
+    }
+}
+
+async function sendPushes({ service, tenant, subscriptions }) {
+    if (!subscriptions.length) {
+        return { sentIds: [], goneIds: [], failedCount: 0 };
+    }
+
+    try {
+        const results = await sendPush({ subscriptions, payload: openingPushPayload({ service, tenant }) });
+        const failures = results.filter((r) => !r.success && !r.gone);
+
+        if (failures.length) {
+            global.logger.error('Notification push had failures', { meta: failures });
+        }
+
+        return {
+            sentIds: results.filter((r) => r.success).map((r) => r.id),
+            goneIds: results.filter((r) => r.gone).map((r) => r.id),
+            failedCount: failures.length
+        };
+    }
+    catch (err) {
+        global.logger.error(err);
+        return { sentIds: [], goneIds: [], failedCount: subscriptions.length };
+    }
+}
 
 export default class NotificationController {
 
     /**
      * POST /services/notify?id=... (admin) — staff's explicit, manual "Notify subscribers"
-     * action (FR-005/FR-006). AWAITS the actual Postmark send (research.md #2 — not
+     * action (FR-005/FR-006). Emails every active subscriber and pushes to every saved
+     * browser push subscription. AWAITS the actual sends (research.md #2 — not
      * fire-and-forget, unlike ServiceMenuController's publish() pattern): the
      * notification_sends audit row is only written after confirmed success, so FR-007's
      * "already notified" indicator never shows a send that didn't really happen. Zero active
@@ -39,49 +90,52 @@ export default class NotificationController {
 
             const recipients = subscribers.map((s) => s.email);
 
-            if (!recipients.length) {
-                return h.apiSuccess({ sent: true, recipientCount: 0 });
+            const subscriptions = await trx('push_subscriptions').select('id', 'endpoint', 'p256dh', 'auth');
+
+            if (!recipients.length && !subscriptions.length) {
+                return h.apiSuccess({ sent: true, recipientCount: 0, pushCount: 0 });
             }
 
-            let results;
+            // Email and push are separate channels: one failing must not stop the other, and
+            // the action only fails when it reached nobody at all (see below).
+            const [emailOutcome, pushOutcome] = await Promise.all([
+                sendEmails({ service, tenant, recipients }),
+                sendPushes({ service, tenant, subscriptions })
+            ]);
 
-            try {
-                results = await sendOpeningNotification({ service, tenant, recipients });
-            }
-            catch (err) {
-                global.logger.error(err);
-                throw Boom.badGateway('Failed to send the notification — nothing was emailed, no record was kept');
+            // Subscriptions the push service says are gone can never be delivered to again
+            if (pushOutcome.goneIds.length) {
+                await trx('push_subscriptions').whereIn('id', pushOutcome.goneIds).del();
             }
 
-            const successCount = results.filter((r) => r.success).length;
-            const failures = results.filter((r) => !r.success);
+            if (pushOutcome.sentIds.length) {
+                await trx('push_subscriptions').whereIn('id', pushOutcome.sentIds).update({ last_sent_at: new Date() });
+            }
 
             // Found by QA review: a batch call that RESOLVES normally with every single
             // recipient individually rejected (e.g. a broadcast stream not yet approved, or
-            // every address bouncing) never hit the catch below, so this fell through to
-            // writing a notification_sends row and returning 200 with recipientCount: 0 —
-            // indistinguishable from the genuine "no subscribers" case, silently lying to staff
-            // that a send that reached nobody had succeeded. Only a send with at least one
-            // real success writes the audit row; zero successes out of a non-empty recipient
-            // list is treated the same as the API call itself throwing.
-            if (successCount === 0) {
-                global.logger.error('Notification send failed for every recipient', { meta: failures });
-                throw Boom.badGateway('Failed to send the notification — nothing was emailed, no record was kept');
-            }
+            // every address bouncing) must not write a notification_sends row and return 200
+            // — indistinguishable from the genuine "no subscribers" case, silently lying to
+            // staff that a send that reached nobody had succeeded. Only a send with at least
+            // one real success (on either channel) writes the audit row.
+            if (emailOutcome.successCount === 0 && pushOutcome.sentIds.length === 0) {
+                // Every push subscription had expired and nobody is on the email list: that
+                // is "no subscribers", not a failed send, and the cleanup above must commit
+                if (!recipients.length && !pushOutcome.failedCount) {
+                    return h.apiSuccess({ sent: true, recipientCount: 0, pushCount: 0 });
+                }
 
-            // Logged, not thrown: a PARTIAL failure (some recipients bounced/rejected, others
-            // succeeded) still counts as a real send for the ones that succeeded.
-            if (failures.length) {
-                global.logger.error('Notification send had partial failures', { meta: failures });
+                throw Boom.badGateway('Failed to send the notification — nothing was sent, no record was kept');
             }
 
             await trx('notification_sends').insert({
                 tenant_id: tenantId,
                 service_id: service.id,
-                recipient_count: successCount
+                recipient_count: emailOutcome.successCount,
+                push_count: pushOutcome.sentIds.length
             });
 
-            return h.apiSuccess({ sent: true, recipientCount: successCount });
+            return h.apiSuccess({ sent: true, recipientCount: emailOutcome.successCount, pushCount: pushOutcome.sentIds.length });
         }
         catch (err) {
             if (err.isBoom) {
