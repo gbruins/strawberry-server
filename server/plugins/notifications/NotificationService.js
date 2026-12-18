@@ -1,5 +1,6 @@
 import postmark from 'postmark';
 import { formatInTimeZone } from 'date-fns-tz';
+import { getStorefrontUrl } from '../../utils/storefrontUrl.js';
 
 // Not cached as a module-level singleton: a fresh client is cheap to construct (no connection
 // pooling to lose), and this way a changed POSTMARK_API_KEY always takes effect immediately —
@@ -29,6 +30,99 @@ export function formatWindow(service, timezone) {
     return `${start} – ${end}`;
 }
 
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+/**
+ * The tenant's pickup address as display lines (street, unit, "City, ST 12345"), plus its phone
+ * number, or null when no address is on file. Tenants had no address before
+ * 20261102120100_tenant_address.js and may still not have one, so callers leave the address
+ * out instead of failing.
+ *
+ * @param {{ address_line1?: string, address_line2?: string, address_city?: string,
+ *   address_state?: string, address_postal_code?: string, address_phone?: string }} tenant
+ */
+export function formatTenantAddress(tenant = {}) {
+    const cityStateZip = [
+        [tenant.address_city, tenant.address_state].filter(Boolean).join(', '),
+        tenant.address_postal_code
+    ].filter(Boolean).join(' ');
+
+    if (!tenant.address_line1 && !cityStateZip) {
+        return null;
+    }
+
+    return {
+        line1: tenant.address_line1 || '',
+        line2: tenant.address_line2 || '',
+        cityStateZip,
+        phone: tenant.address_phone || ''
+    };
+}
+
+// "https://www.selloutpizza.com" reads as "selloutpizza.com" in the email body, while the link
+// itself still goes to the full storefront URL
+function displayHost(url) {
+    try {
+        return new URL(url).hostname.replace(/^www\./, '');
+    }
+    catch {
+        return url;
+    }
+}
+
+/**
+ * The subject and bodies of the "we're open" email. No "Order now" button: staff often send
+ * this before the service starts, when ordering isn't possible yet, so the link only invites
+ * people to look at the menu and order once it opens.
+ *
+ * @param {{ service: object, tenant: object, storefrontUrl: string }} args
+ * @returns {{ subject: string, textBody: string, htmlBody: string }}
+ */
+export function buildOpeningEmail({ service, tenant, storefrontUrl }) {
+    const windowText = formatWindow(service, tenant.timezone);
+    const host = displayHost(storefrontUrl);
+    const address = formatTenantAddress(tenant);
+    const nudge = 'Pizzas are limited, so order early before we sell out.';
+    const addressLines = address
+        ? [address.line1, address.line2, address.cityStateZip].filter(Boolean)
+        : [];
+
+    const subject = `${tenant.name} is open ${windowText}`;
+
+    const text = [
+        `${tenant.name} is open: ${windowText}`,
+        service.notes || null,
+        `See the menu and place your order at ${host}:\n${storefrontUrl}`,
+        nudge,
+        address ? ['Pickup at:', ...addressLines, address.phone].filter(Boolean).join('\n') : null
+    ];
+
+    const p = 'margin:0 0 16px;';
+    const html = [
+        `<p style="${p}">${escapeHtml(tenant.name)} is open:</p>`,
+        `<p style="${p}font-size:18px;"><strong>${escapeHtml(windowText)}</strong></p>`,
+        service.notes ? `<p style="${p}white-space:pre-line;">${escapeHtml(service.notes)}</p>` : null,
+        `<p style="${p}">See the menu and place your order at <a href="${escapeHtml(storefrontUrl)}" style="color:#c2410c;font-weight:bold;">${escapeHtml(host)}</a></p>`,
+        `<p style="${p}">${escapeHtml(nudge)}</p>`,
+        address
+            ? `<p style="${p}"><strong>Pickup at:</strong><br>${[...addressLines, address.phone].filter(Boolean).map(escapeHtml).join('<br>')}</p>`
+            : null
+    ];
+
+    return {
+        subject,
+        textBody: text.filter(Boolean).join('\n\n'),
+        htmlBody: `<div style="max-width:560px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;color:#1f2937;">${html.filter(Boolean).join('')}</div>`
+    };
+}
+
 /**
  * Sends one "we're open" notification to every given recipient via Postmark's Broadcast
  * message stream (research.md #1) — never the transactional stream. Returns per-recipient
@@ -42,10 +136,7 @@ export async function sendOpeningNotification({ service, tenant, recipients }) {
         return [];
     }
 
-    const windowText = formatWindow(service, tenant.timezone);
-    const subject = `${tenant.name} is open ${windowText}`;
-    const textBody = `${tenant.name} is open: ${windowText}${service.notes ? `\n\n${service.notes}` : ''}`;
-    const htmlBody = `<p>${tenant.name} is open:</p><p><strong>${windowText}</strong></p>${service.notes ? `<p>${service.notes}</p>` : ''}`;
+    const { subject, textBody, htmlBody } = buildOpeningEmail({ service, tenant, storefrontUrl: getStorefrontUrl() });
 
     const messages = recipients.map((email) => ({
         From: process.env.EMAIL_INFO,
@@ -176,12 +267,7 @@ export async function sendOrderReadyEmail({ tenantName, billingEmail, pickupCode
         throw new Error('EMAIL_ORDERS is not set');
     }
 
-    const cityStateZip = [
-        [tenantAddress.address_city, tenantAddress.address_state].filter(Boolean).join(', '),
-        tenantAddress.address_postal_code
-    ].filter(Boolean).join(' ');
-
-    const hasAddress = !!(tenantAddress.address_line1 || cityStateZip);
+    const address = formatTenantAddress(tenantAddress);
 
     // Postmark templates render as true Mustache, not Handlebars: a boolean-truthy {{#section}}
     // does NOT fall back to the parent scope for inner variable lookups, so the address fields
@@ -194,11 +280,11 @@ export async function sendOrderReadyEmail({ tenantName, billingEmail, pickupCode
         TemplateModel: {
             tenant_name: tenantName,
             pickup_code: String(pickupCode),
-            address: hasAddress ? {
-                line1: tenantAddress.address_line1 || '',
-                line2: tenantAddress.address_line2 || '',
-                city_state_zip: cityStateZip,
-                phone: tenantAddress.address_phone || ''
+            address: address ? {
+                line1: address.line1,
+                line2: address.line2,
+                city_state_zip: address.cityStateZip,
+                phone: address.phone
             } : false
         },
         MessageStream: 'outbound',

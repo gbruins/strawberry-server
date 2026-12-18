@@ -82,7 +82,10 @@ export default class NotificationController {
                 throw Boom.badRequest('This service has no scheduled start time to notify subscribers about');
             }
 
-            const tenant = await trx('tenants').where({ id: tenantId }).first('name', 'timezone');
+            const tenant = await trx('tenants').where({ id: tenantId }).first(
+                'name', 'timezone',
+                'address_line1', 'address_line2', 'address_city', 'address_state', 'address_postal_code', 'address_phone'
+            );
 
             const subscribers = await trx('email_subscribers')
                 .where({ status: 'subscribed' })
