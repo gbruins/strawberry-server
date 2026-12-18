@@ -110,6 +110,14 @@ Hapi's `auth: { strategies: [a, b] }` only falls through from `a` to `b` when `a
 
 `server/plugins/notifications/NotificationService.js` sends via Postmark. Two stream types: broadcast (`sendOpeningNotification`, inline HTML) vs transactional/outbound (`sendReceiptEmail`, fired synchronously from `CheckoutService.completeCartFromSession()`). Templates are managed in Postmark's dashboard and referenced only by alias string — there's no local templates directory. Provisioning is idempotent (create-or-update-by-alias) via scripts named `scripts/create*Template.js` (e.g. `createReceiptTemplate.js`).
 
+## Web Push (storefront PWA)
+
+`server/plugins/pushSubscriptions/`: `GET /push/public-key`, `POST /push/subscriptions` (upsert on `(tenant_id, endpoint)`) and `POST /push/unsubscribe` use the store key; `GET /push/subscriptions/count` is admin. `push_subscriptions` has the usual `tenant_isolation` RLS (`20261218120000_push_subscriptions.js`). The unsubscribe is a POST body, not a query string, so the endpoint (which lets anyone push to that browser) stays out of URLs and logs.
+
+`POST /services/notify` sends email and push together (`NotificationController`): the channels are independent, the action is 502 only when *neither* reached anyone, and `notification_sends.push_count` records the push half. Push sends run 10 at a time with a 10s timeout and a 12h TTL (`PushService.js`); 404/410 responses delete the subscription. If every subscription was gone and there are no email subscribers, it's a 200 "nobody to notify" so the deletes commit.
+
+One VAPID key pair (`VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY`/`VAPID_SUBJECT`) serves every tenant; generate with `npm run make-vapid-keys` and don't rotate it casually, since every saved subscription is bound to the public key. Tests swap the sender with `setWebPushClient` (`_tests/fakeWebPush.js`); `PushService.test.js` also builds a real encrypted, VAPID-signed request offline.
+
 ## Deployment
 
 Deployed on Render; the blueprint (`render.yaml`) lives in the `selloutPizza` repo's root even though it defines services for all three apps (`strawberry-server`, `strawberry-admin`, and the storefront itself). Check there first for any cross-app deployment/env question.

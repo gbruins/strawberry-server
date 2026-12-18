@@ -11,6 +11,7 @@
         "knex:seed": "node --require dotenv/config ./node_modules/knex/bin/cli.js seed:run --knexfile ./server/knexfile.js",
         "reset-db": "node ./scripts/reset_db.js",
         "make-api-key": "node --require dotenv/config ./scripts/makeApiKey.js",
+        "make-vapid-keys": "node ./scripts/makeVapidKeys.js",
         "onboard-tenant": "node --require dotenv/config ./scripts/onboardTenant.js",
         "seed:dashboard-demo": "node --require dotenv/config ./scripts/seedDashboardDemo.js",
         "resend-invite": "node --require dotenv/config ./scripts/resendInvite.js",
@@ -52,6 +53,7 @@
         "qs": "6.14.0",
         "sharp": "0.35.5",
         "stripe": "19.1.0",
+        "web-push": "4.0.0",
         "winston": "3.18.3"
     },
     "devDependencies": {
