@@ -26,6 +26,7 @@ describe('POST /api/v1/services/notify', () => {
     before({ timeout: 20000 }, async () => {
         process.env.POSTMARK_API_KEY = 'POSTMARK_API_TEST';
         process.env.EMAIL_INFO = 'test-sender@example.com';
+        process.env.STOREFRONT_URL ||= 'http://localhost:5173';
 
         server = await init();
         tenant = await createTestTenant({ name: 'T016 test tenant' });

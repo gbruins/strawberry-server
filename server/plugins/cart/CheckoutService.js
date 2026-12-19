@@ -7,6 +7,7 @@ import { touchServiceActivity } from '../service/ServiceActivity.js';
 import { getOfferedProductIds, itemUnavailable } from '../service/ServiceAvailability.js';
 import { allocatePickupCode } from './PickupCodeService.js';
 import { sendReceiptEmail } from '../notifications/NotificationService.js';
+import { getStorefrontUrl } from '../../utils/storefrontUrl.js';
 import { getStripeRefundClient } from '../refunds/stripeRefunds.js';
 import {
     HOLD_MARGIN_MS,
@@ -146,16 +147,6 @@ export async function cancelCheckout(cartId, trx = db) {
     await touchServiceActivity(cart?.tenant_id, trx);
 
     return { status: 'cancelled' };
-}
-
-function getStorefrontUrl() {
-    const url = process.env.STOREFRONT_URL;
-
-    if(!url) {
-        throw new Error('STOREFRONT_URL is not set');
-    }
-
-    return url.replace(/\/+$/, '');
 }
 
 
