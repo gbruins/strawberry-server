@@ -188,7 +188,7 @@ Setup, once per environment, before deploying a server that has these routes:
 
 Without the key the rest of the server works, and picture uploads fail with 502.
 
-## "We're open" text alerts (selloutPizza/specs/012-sms-opening-alerts)
+## "We're open" text alerts
 
 Visitors can leave their mobile number on the storefront, or tap a button after ordering, to get a
 text when the shop next opens. They're only added once they reply YES to a confirmation text, and

@@ -1,4 +1,4 @@
-// Text messages through Twilio (selloutPizza/specs/010-sms-order-alerts). Called with fetch
+// Text messages through Twilio. Called with fetch
 // against Twilio's REST API rather than the twilio package: sending is one POST, and it keeps
 // the dependency tree small. Tests swap the client with setSmsClient().
 //

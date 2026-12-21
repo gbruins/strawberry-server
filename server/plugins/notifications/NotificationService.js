@@ -66,7 +66,7 @@ export function displayHost(url) {
 }
 
 /**
- * "10–15 minutes" for a wait estimate (selloutPizza/specs/009-wait-estimate): the 5-minute
+ * "10–15 minutes" for a wait estimate: the 5-minute
  * window the estimate falls in, never below "5–10". The storefront's OrderEta shows the same
  * range. Null when there's no estimate.
  */
@@ -191,8 +191,8 @@ export function orderStageWording(stage, waitMinutes = null) {
  * filled it in yet — the email must still send, just without pretending to know where to
  * pick up, rather than failing the send entirely.
  *
- * Also the email fallback for the "in the oven" alert (selloutPizza/specs/010-sms-order-alerts,
- * kitchenAlerts.js), when the customer can't be texted: `stage` 'oven' swaps the wording and
+ * Also the email fallback for the "in the oven" alert (kitchenAlerts.js), when the customer
+ * can't be texted: `stage` 'oven' swaps the wording and
  * adds the wait estimate. The wording is passed as plain variables rather than template
  * conditionals, for the Mustache scoping reason below.
  *

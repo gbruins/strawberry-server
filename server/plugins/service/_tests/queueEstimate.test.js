@@ -11,7 +11,7 @@ const { describe, it, before, after, beforeEach } = lab;
 
 const MIN = 60 * 1000;
 
-// Wait estimate after ordering (selloutPizza/specs/009-wait-estimate)
+// Wait estimate after ordering
 describe('Queue estimate', () => {
 
     describe('kitchenPace', () => {

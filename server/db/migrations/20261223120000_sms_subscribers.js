@@ -1,4 +1,4 @@
-// "We're open" alerts by text, replacing the email list (selloutPizza/specs/012-sms-opening-alerts).
+// "We're open" alerts by text, replacing the email list.
 //
 // - sms_subscribers: one row per phone per tenant. A signup starts 'pending' and only becomes
 //   'active' once the customer replies YES to the confirmation text; STOP makes it 'opted_out'.

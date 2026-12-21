@@ -13,7 +13,7 @@ const { describe, it, before, after, beforeEach, afterEach } = lab;
 const CONSENT = 'Get a text when we open for orders. Msg & data rates may apply. Reply STOP to opt out.';
 const INBOUND_URL = 'https://api.example.com/api/v1/sms/inbound';
 
-// "We're open" text signups (selloutPizza/specs/012-sms-opening-alerts)
+// "We're open" text signups
 describe('SMS subscribers', () => {
     let server;
     let shop;

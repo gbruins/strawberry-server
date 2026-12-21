@@ -78,7 +78,7 @@ Pictures are written only by `PUT /product/image` (multipart upload) and `DELETE
 - **Tests.** They swap Stripe for `_tests/fakeStripeRefunds.js` with `setStripeRefundClient`, and emails with `setRefundEmailSender`. `_tests/stripeLive.test.js` is the opt-in real test-mode check (`STRIPE_E2E=1`).
 - **Rule.** The generic cart routes can read the refund columns but never write them (`CartService.withoutRefundColumns`).
 
-## Wait estimate (selloutPizza/specs/009-wait-estimate)
+## Wait estimate
 
 `server/plugins/service/QueueEstimate.js` estimates when a paid order will be ready. It counts the pizzas of earlier unfinished orders in the same service, plus the order's own. Only pizzas count: it uses `pizzaItemsQuery` from `ServiceStock.js` and `SOLD_QTY`, and leaves out fully refunded orders.
 
@@ -117,9 +117,9 @@ Hapi's `auth: { strategies: [a, b] }` only falls through from `a` to `b` when `a
 
 ## Email
 
-`server/plugins/notifications/NotificationService.js` sends via Postmark, transactional ("outbound") stream only: receipts (`sendReceiptEmail`, fired from `CheckoutService.completeCartFromSession()`), order alerts when a text can't go out, and refunds. The "we're open" email list and its broadcast stream were removed in favour of texts (selloutPizza/specs/012-sms-opening-alerts). Templates are managed in Postmark's dashboard and referenced only by alias string — there's no local templates directory. Provisioning is idempotent (create-or-update-by-alias) via scripts named `scripts/create*Template.js` (e.g. `createReceiptTemplate.js`).
+`server/plugins/notifications/NotificationService.js` sends via Postmark, transactional ("outbound") stream only: receipts (`sendReceiptEmail`, fired from `CheckoutService.completeCartFromSession()`), order alerts when a text can't go out, and refunds. The "we're open" email list and its broadcast stream were removed in favour of texts. Templates are managed in Postmark's dashboard and referenced only by alias string — there's no local templates directory. Provisioning is idempotent (create-or-update-by-alias) via scripts named `scripts/create*Template.js` (e.g. `createReceiptTemplate.js`).
 
-## Order alerts by text (selloutPizza/specs/010-sms-order-alerts)
+## Order alerts by text
 
 When a kitchen ticket moves to `in_progress`, the customer gets an "in the oven" alert with the wait estimate. When it moves to `completed`, they get a "ready" alert. This is `server/plugins/kitchen/kitchenAlerts.js`, called from `PUT /cart/kitchen-status`.
 
@@ -130,7 +130,7 @@ When a kitchen ticket moves to `in_progress`, the customer gets an "in the oven"
 - **Consent:** the Stripe Checkout consent line is `SMS_CONSENT_TEXT` in `StripeService.js`. Keep it in step with the Twilio sender registration.
 - **Tests:** `setKitchenAlertSenders()` / `setSmsClient()` swap in fakes.
 
-## "We're open" texts (selloutPizza/specs/012-sms-opening-alerts)
+## "We're open" texts
 
 `server/plugins/smsSubscribers/` replaced the email list; it uses the same admin paths (`/subscribers`, `/subscribers/count`, `DELETE /subscriber`).
 

@@ -2,7 +2,7 @@ import Boom from '@hapi/boom';
 
 const ADDRESS_FIELDS = ['address_line1', 'address_line2', 'address_city', 'address_state', 'address_postal_code', 'address_phone'];
 
-// How fast the kitchen bakes, read by QueueEstimate.js (selloutPizza/specs/009-wait-estimate)
+// How fast the kitchen bakes, read by QueueEstimate.js
 const PACE_FIELDS = ['minutes_per_batch', 'oven_capacity'];
 
 export default class TenantController {

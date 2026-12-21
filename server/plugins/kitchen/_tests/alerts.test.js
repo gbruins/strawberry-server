@@ -10,7 +10,7 @@ const { describe, it, before, after, beforeEach } = lab;
 
 const HOUR = 60 * 60 * 1000;
 
-// Order alerts as a ticket moves (specs/010-sms-order-alerts): text first, email as fallback,
+// Order alerts as a ticket moves: text first, email as fallback,
 // once per stage, after the response
 describe('Kitchen order alerts', () => {
     let server;

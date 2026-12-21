@@ -1,4 +1,4 @@
-// Wait estimate after ordering (selloutPizza/specs/009-wait-estimate): how long until a paid
+// Wait estimate after ordering: how long until a paid
 // order is ready, from the pizzas ahead of it in the same service and the kitchen's pace.
 //
 // Pace is the owner's setting (tenants.minutes_per_batch / oven_capacity) until the service has

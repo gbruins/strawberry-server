@@ -1,7 +1,7 @@
 import Stripe from 'stripe';
 
-// Shown by the pay button: the consent for order-status texts (selloutPizza/specs/
-// 010-sms-order-alerts). The phone is the one Stripe collects above. The same wording is in
+// Shown by the pay button: the consent for order-status texts. The phone is the one Stripe
+// collects above. The same wording is in
 // the Twilio sender registration, so change both together.
 export const SMS_CONSENT_TEXT = {
     submit: {

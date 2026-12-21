@@ -1,4 +1,4 @@
-// Wait estimate after ordering (selloutPizza/specs/009-wait-estimate): how fast the kitchen
+// Wait estimate after ordering: how fast the kitchen
 // turns out pizzas, set by the owner in strawberry-admin and read by QueueEstimate.js.
 //
 // - tenants.minutes_per_batch: how long one bake takes, start to ready.

@@ -55,7 +55,7 @@ export default class NotificationController {
 
     /**
      * POST /services/notify?id=... (admin): staff's explicit "Notify subscribers" action. Texts
-     * every confirmed SMS subscriber (selloutPizza/specs/012-sms-opening-alerts) and pushes to
+     * every confirmed SMS subscriber and pushes to
      * every saved browser push subscription. AWAITS the sends: the notification_sends audit
      * row is only written after at least one real success, so the "already notified" indicator
      * never shows a send that didn't happen. Zero subscribers is a normal 200, not an error.

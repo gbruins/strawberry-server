@@ -2,7 +2,7 @@ import Joi from 'joi';
 import SmsSubscriberController from './SmsSubscriberController.js';
 import { getGenericConfig_SEARCH, getGenericConfig_DELETE } from '../../utils/routeUtils.js';
 
-// "We're open" alerts by text (selloutPizza/specs/012-sms-opening-alerts). The admin paths are
+// "We're open" alerts by text. The admin paths are
 // the same ones the email list used, so the admin's Subscribers page keeps its endpoints.
 
 const STORE_KEY = { strategies: ['apiKey'] };

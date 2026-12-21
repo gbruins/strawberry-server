@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import db from '../../db/knex.js';
 import { normalizePhone } from '../sms/SmsService.js';
 
-// Twilio's webhook for texts customers send back (selloutPizza/specs/012-sms-opening-alerts):
+// Twilio's webhook for texts customers send back:
 // YES confirms a pending signup, STOP opts out, START opts back in. Twilio itself also honors
 // STOP/START at the carrier level and sends its own replies to those, so this only answers YES.
 //

@@ -1,4 +1,4 @@
-// Order alerts by text (selloutPizza/specs/010-sms-order-alerts). The customer now hears when
+// Order alerts by text. The customer now hears when
 // their order goes in the oven, as well as when it's ready, by text with email as the fallback.
 //
 // - carts.kitchen_oven_alert_sent_at: the send-once guard for the "in the oven" alert, claimed

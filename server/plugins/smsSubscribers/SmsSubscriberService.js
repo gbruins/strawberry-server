@@ -3,7 +3,7 @@ import BaseService from '../base/BaseService.js';
 import SmsSubscriberModel from './SmsSubscriberModel.js';
 import { normalizePhone, sendSms } from '../sms/SmsService.js';
 
-// Signups for "we're open" texts (selloutPizza/specs/012-sms-opening-alerts). A signup is
+// Signups for "we're open" texts. A signup is
 // 'pending' until the customer replies YES to the confirmation text (smsReplies.js).
 
 // One confirmation text per phone per this long, so a signup form can't flood someone's phone

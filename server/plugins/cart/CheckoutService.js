@@ -531,7 +531,7 @@ export async function getOrderConfirmation(sessionId, trx = db) {
 
     const order = await CartSvc.fetchOne({ where: { id: cart.id }, trx });
     const phone = normalizePhone(order.billing_phone);
-    // For the order page's "text me when you open next time" button (specs/012-sms-opening-alerts)
+    // For the order page's "text me when you open next time" button
     const smsSignup = phone ? await trx('sms_subscribers').where({ phone }).first('status') : null;
 
     return {
@@ -551,7 +551,7 @@ export async function getOrderConfirmation(sessionId, trx = db) {
         price_subtotal: order.price_subtotal || 0,
         sales_tax: order.sales_tax || 0,
         grand_total: order.grand_total || 0,
-        // kitchen_status, orders_ahead, wait_minutes, estimated_ready_at (specs/009-wait-estimate)
+        // kitchen_status, orders_ahead, wait_minutes, estimated_ready_at
         ...await getQueueEstimate(cart.id, {}, trx)
     };
 }

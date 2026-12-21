@@ -1,4 +1,4 @@
-// Customer alerts as a kitchen ticket moves (selloutPizza/specs/010-sms-order-alerts):
+// Customer alerts as a kitchen ticket moves:
 // - in_progress → "in the oven", with the wait estimate, so the customer leaves now
 // - completed   → "ready at the window"
 //

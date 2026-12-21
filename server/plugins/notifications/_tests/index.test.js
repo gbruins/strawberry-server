@@ -10,8 +10,8 @@ const { describe, it, before, after, beforeEach, afterEach } = lab;
 
 const CONSENT = 'Get a text when we open for orders. Reply STOP to opt out.';
 
-// POST /services/notify: "we're open" by text to confirmed subscribers
-// (selloutPizza/specs/012-sms-opening-alerts). Push is covered in pushSubscriptions' tests.
+// POST /services/notify: "we're open" by text to confirmed subscribers.
+// Push is covered in pushSubscriptions' tests.
 describe('POST /api/v1/services/notify', () => {
     let server;
     let tenant;

@@ -2,7 +2,7 @@ import { formatInTimeZone } from 'date-fns-tz';
 import { displayHost, formatWindow } from '../notifications/NotificationService.js';
 import { sendSms, SmsError, TWILIO_OPTED_OUT } from '../sms/SmsService.js';
 
-// The "we're open" text to every active subscriber (selloutPizza/specs/012-sms-opening-alerts),
+// The "we're open" text to every active subscriber,
 // sent from POST /services/notify alongside Web Push.
 
 const CONCURRENCY = 10;
