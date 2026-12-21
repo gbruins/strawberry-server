@@ -30,6 +30,10 @@ const HTML_BODY = `<!DOCTYPE html>
 <p style="margin:0 0 8px 0;font-size:14px;color:#666666;text-transform:uppercase;letter-spacing:1px;">Your pickup code</p>
 <div style="display:inline-block;background-color:#0a2540;color:#ffffff;font-size:48px;font-weight:bold;letter-spacing:4px;padding:16px 32px;border-radius:8px;line-height:1;">{{pickup_code}}</div>
 <p style="margin:12px 0 0 0;font-size:14px;color:#666666;">Give this number to our staff when you arrive.</p>
+{{#ready_estimate}}
+<p style="margin:16px 0 0 0;font-size:16px;font-weight:bold;color:#111111;">Ready in about {{ready_estimate}}</p>
+<p style="margin:4px 0 0 0;font-size:13px;color:#666666;">Pizza is best hot, so please come on time!</p>
+{{/ready_estimate}}
 </td></tr>
 <tr><td style="padding:8px 32px 24px 32px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #eeeeee;border-bottom:1px solid #eeeeee;">
@@ -61,6 +65,10 @@ const TEXT_BODY = `{{tenant_name}} — Order Receipt
 
 Your pickup code: {{pickup_code}}
 Give this number to our staff when you arrive.
+{{#ready_estimate}}
+
+Ready in about {{ready_estimate}}. Pizza is best hot, so please come on time!
+{{/ready_estimate}}
 
 Order:
 {{#each items}}

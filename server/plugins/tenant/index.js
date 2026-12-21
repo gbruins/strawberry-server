@@ -36,6 +36,21 @@ export const tenantPlugin = {
                     },
                     handler: (request, h) => Ctrl.updateAddressHandler(request, h)
                 }
+            },
+
+            {
+                method: 'PUT',
+                path: '/tenant/kitchen-pace',
+                options: {
+                    description: 'Updates how long one bake takes and how many pizzas bake at once, for the customer\'s wait estimate (owner-facing)',
+                    validate: {
+                        payload: Joi.object({
+                            minutes_per_batch: Joi.number().integer().min(1).max(120).required(),
+                            oven_capacity: Joi.number().integer().min(1).max(50).required()
+                        })
+                    },
+                    handler: (request, h) => Ctrl.updateKitchenPaceHandler(request, h)
+                }
             }
         ]);
     }
