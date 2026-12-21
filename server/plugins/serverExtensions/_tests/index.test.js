@@ -20,6 +20,7 @@ const { describe, it, before, after } = lab;
 describe('serverExtensions: per-request transaction (onPreHandler/onPreResponse)', () => {
     let server;
     let tenant;
+    let abortedTrx;
 
     function adminAuth(tenantId) {
         return { strategy: 'adminBearer', credentials: { tenant_id: tenantId, role: 'owner', is_platform_staff: false } };
@@ -56,6 +57,24 @@ describe('serverExtensions: per-request transaction (onPreHandler/onPreResponse)
                     });
 
                     throw Boom.badRequest('deliberate failure after the write');
+                }
+            },
+            {
+                // The client disconnects while the handler is still working
+                method: 'POST',
+                path: '/api/v1/_test-only/trx-write-then-abort',
+                handler: async (request, h) => {
+                    await request.app.trx('sms_subscribers').insert({
+                        tenant_id: request.app.tenantId,
+                        phone: request.payload.phone,
+                        source: 'form',
+                        consent_text: 'test'
+                    });
+
+                    abortedTrx = request.app.trx;
+                    request.raw.req.emit('aborted');
+
+                    return h.apiSuccess({ ok: true });
                 }
             },
             {
@@ -102,6 +121,25 @@ describe('serverExtensions: per-request transaction (onPreHandler/onPreResponse)
 
         expect(res.statusCode).to.equal(400);
 
+        const row = await ownerQuery('sms_subscribers').where({ tenant_id: tenant.tenantId, phone }).first();
+        expect(row).to.not.exist();
+    });
+
+    it('rolls back the transaction of a request whose client disconnected', { timeout: 15000 }, async () => {
+        const phone = `+1557${String(Date.now()).slice(-7)}`;
+        const finished = new Promise((resolve) => server.events.once('response', resolve));
+
+        server.inject({
+            method: 'POST',
+            url: '/api/v1/_test-only/trx-write-then-abort',
+            auth: adminAuth(tenant.tenantId),
+            payload: { phone }
+        }).catch(() => {});
+
+        await finished;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(abortedTrx.isCompleted()).to.equal(true);
         const row = await ownerQuery('sms_subscribers').where({ tenant_id: tenant.tenantId, phone }).first();
         expect(row).to.not.exist();
     });

@@ -4,6 +4,24 @@ import AuthService, { AdminUserNotFoundError } from '../auth/AuthService.js';
 import KitchenStationService from '../kitchen/KitchenStationService.js';
 import db from '../../db/knex.js';
 
+// Rolls back a request's transaction if onPreResponse never closed it. A handler still running
+// for a client that has gone just gets errors from its next query; its writes were never going
+// to be committed anyway.
+async function rollbackOpenTrx(request) {
+    const trx = request.app.trx;
+
+    if (!trx || trx.isCompleted()) {
+        return;
+    }
+
+    try {
+        await trx.rollback();
+    }
+    catch (err) {
+        global.logger.error(err);
+    }
+}
+
 export const serverExtensionsPlugin = {
     name: 'serverExtensionsPlugin',
     version: '1.0.0',
@@ -257,7 +275,22 @@ export const serverExtensionsPlugin = {
             request.app.trx = trx;
             request.app.tenantId = tenantId;
 
+            // The client may have gone while the transaction was opening. Hapi has then already
+            // finished the request (see the 'response' listener below), so nothing else would close it.
+            if (request.app.finished) {
+                await rollbackOpenTrx(request);
+            }
+
             return h.continue;
+        });
+
+        // Hapi skips onPreResponse when the client disconnects mid-request (a dropped phone
+        // connection, a closed tab), but always emits 'response'. Without this, that request's
+        // transaction stayed open forever: it held its pooled connection and its locks, and
+        // blocked migrations that alter `tenants` until the server restarted.
+        server.events.on('response', (request) => {
+            request.app.finished = true;
+            rollbackOpenTrx(request);
         });
 
         server.ext('onPreResponse', async (request, h) => {
