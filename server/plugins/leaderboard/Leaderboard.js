@@ -1,4 +1,4 @@
-// The storefront's top-customers leaderboard (selloutPizza/specs/011-leaderboard). A customer
+// The storefront's top-customers leaderboard. A customer
 // is a lower-cased, trimmed billing email, as in the dashboard's customersFor
 // (reports/DashboardReport.js). Paid orders count; fully refunded ones don't.
 //

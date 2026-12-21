@@ -9,7 +9,7 @@ const { describe, it, before, after } = lab;
 
 const DAY = 24 * 60 * 60 * 1000;
 
-// The storefront's top-customers board (selloutPizza/specs/011-leaderboard)
+// The storefront's top-customers board
 describe('Leaderboard', () => {
     let server;
     let shop;

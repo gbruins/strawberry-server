@@ -78,7 +78,7 @@ Pictures are written only by `PUT /product/image` (multipart upload) and `DELETE
 - **Tests.** They swap Stripe for `_tests/fakeStripeRefunds.js` with `setStripeRefundClient`, and emails with `setRefundEmailSender`. `_tests/stripeLive.test.js` is the opt-in real test-mode check (`STRIPE_E2E=1`).
 - **Rule.** The generic cart routes can read the refund columns but never write them (`CartService.withoutRefundColumns`).
 
-## Leaderboard (selloutPizza/specs/011-leaderboard)
+## Leaderboard
 
 `GET /leaderboard` (store key, `server/plugins/leaderboard/`) returns the top 10 customers by paid orders, not counting fully refunded ones. A customer is `lower(trim(billing_email))`, as in the dashboard's `customersFor`, and ties go to whoever reached the count first. Only `{ rank, display_name, order_count }` leaves the server. `display_name` is "Greg B.", from the customer's latest named order, or null. `LEADERBOARD_EXCLUDE_EMAILS` keeps the owner's own orders off the board.
 

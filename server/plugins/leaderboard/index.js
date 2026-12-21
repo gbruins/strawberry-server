@@ -1,7 +1,7 @@
 import Boom from '@hapi/boom';
 import { getLeaderboard } from './Leaderboard.js';
 
-// GET /leaderboard: the storefront's top customers (selloutPizza/specs/011-leaderboard)
+// GET /leaderboard: the storefront's top customers
 export const leaderboardPlugin = {
     name: 'leaderboardPlugin',
     version: '1.0.0',
