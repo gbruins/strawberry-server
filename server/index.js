@@ -18,6 +18,7 @@ import { productPlugin } from './plugins/products/index.js';
 import { productTypesPlugin } from './plugins/productTypes/index.js';
 import { pushSubscriptionsPlugin } from './plugins/pushSubscriptions/index.js';
 import { refundsPlugin } from './plugins/refunds/index.js';
+import { leaderboardPlugin } from './plugins/leaderboard/index.js';
 import { reportsPlugin } from './plugins/reports/index.js';
 import { servicePlugin } from './plugins/service/index.js';
 import { serviceMenuPlugin } from './plugins/serviceMenus/index.js';
@@ -161,6 +162,14 @@ export async function init() {
 
     await server.register({
         plugin: productTypesPlugin,
+        options: {},
+        routes: {
+            prefix: apiPrefix
+        }
+    });
+
+    await server.register({
+        plugin: leaderboardPlugin,
         options: {},
         routes: {
             prefix: apiPrefix
