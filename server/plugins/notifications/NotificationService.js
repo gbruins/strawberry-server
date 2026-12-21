@@ -161,6 +161,21 @@ export async function sendOpeningNotification({ service, tenant, recipients }) {
     }));
 }
 
+/**
+ * "10–15 minutes" for a wait estimate (selloutPizza/specs/009-wait-estimate): the 5-minute
+ * window the estimate falls in, never below "5–10". The storefront's OrderEta shows the same
+ * range. Null when there's no estimate.
+ */
+export function formatWaitRange(minutes) {
+    if (!Number.isFinite(minutes)) {
+        return null;
+    }
+
+    const low = Math.max(5, Math.floor(minutes / 5) * 5);
+
+    return `${low}–${low + 5} minutes`;
+}
+
 function formatCurrency(cents, currency = 'usd') {
     return new Intl.NumberFormat('en-US', { style: 'currency', currency: (currency || 'usd').toUpperCase() })
         .format((cents || 0) / 100);
@@ -183,9 +198,10 @@ function formatCurrency(cents, currency = 'usd') {
  *
  * @param {{ tenantName: string, billingEmail: string, pickupCode: number, currency: string,
  *   items: { name: string, quantity: number, price: number }[], subtotal: number, tax: number,
- *   total: number }} args
+ *   total: number, waitMinutes?: number|null }} args  waitMinutes: the wait estimate when the
+ *   order was paid (QueueEstimate.js); the template shows it only when present
  */
-export async function sendReceiptEmail({ tenantName, billingEmail, pickupCode, currency, items, subtotal, tax, total }) {
+export async function sendReceiptEmail({ tenantName, billingEmail, pickupCode, currency, items, subtotal, tax, total, waitMinutes = null }) {
     if (!process.env.EMAIL_ORDERS) {
         throw new Error('EMAIL_ORDERS is not set');
     }
@@ -197,6 +213,7 @@ export async function sendReceiptEmail({ tenantName, billingEmail, pickupCode, c
         TemplateModel: {
             tenant_name: tenantName,
             pickup_code: String(pickupCode),
+            ready_estimate: formatWaitRange(waitMinutes),
             items: (items || []).map((item) => ({
                 name: item.name,
                 quantity: item.quantity,

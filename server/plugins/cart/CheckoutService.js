@@ -7,6 +7,7 @@ import { touchServiceActivity } from '../service/ServiceActivity.js';
 import { getOfferedProductIds, itemUnavailable } from '../service/ServiceAvailability.js';
 import { allocatePickupCode } from './PickupCodeService.js';
 import { sendReceiptEmail } from '../notifications/NotificationService.js';
+import { getQueueEstimate } from '../service/QueueEstimate.js';
 import { getStorefrontUrl } from '../../utils/storefrontUrl.js';
 import { getStripeRefundClient } from '../refunds/stripeRefunds.js';
 import {
@@ -429,6 +430,19 @@ export async function completeCartFromSession(session) {
 
         await touchServiceActivity(tenantId, trx);
 
+        // Never fail a paid order over the estimate: it's a nice-to-have line in the receipt.
+        // A savepoint, so a failed query doesn't abort the order's transaction.
+        let estimate = null;
+
+        if(billing.billing_email) {
+            try {
+                estimate = await trx.transaction((savepoint) => getQueueEstimate(cartId, {}, savepoint));
+            }
+            catch(err) {
+                global.logger.error(err, { meta: { cart_id: cartId } });
+            }
+        }
+
         // Gathered here, inside the transaction, so the actual Postmark call below can happen
         // entirely after commit without any further tenant-scoped reads (RLS tenant context is
         // transaction-local — see set_config's `true` third arg above — so it's gone once this
@@ -448,7 +462,8 @@ export async function completeCartFromSession(session) {
                 })),
                 subtotal: serverCart?.price_subtotal || 0,
                 tax: salesTax,
-                total: (serverCart?.price_subtotal || 0) + salesTax
+                total: (serverCart?.price_subtotal || 0) + salesTax,
+                waitMinutes: estimate?.wait_minutes ?? null
             } : null
         };
     });
@@ -527,6 +542,8 @@ export async function getOrderConfirmation(sessionId, trx = db) {
         })),
         price_subtotal: order.price_subtotal || 0,
         sales_tax: order.sales_tax || 0,
-        grand_total: order.grand_total || 0
+        grand_total: order.grand_total || 0,
+        // kitchen_status, orders_ahead, wait_minutes, estimated_ready_at (specs/009-wait-estimate)
+        ...await getQueueEstimate(cart.id, {}, trx)
     };
 }

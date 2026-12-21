@@ -43,7 +43,7 @@ needs undoing, write a new forward migration that reverses it rather than trusti
 
 ## Owner self-service writes to a control-plane table
 
-`tenants` is otherwise SELECT-only to `APP_ROLE`, and only its own row (see the RLS section below), but an owner can update their own tenant's address fields via `GET /tenant` / `PUT /tenant/address` (`server/plugins/tenant/`) — a column-level `GRANT UPDATE (address_line1, ...)` plus a policy scoped to `id = app_current_tenant_id()` (20261102120400_tenant_address_write.js), not a table-level grant. This is the pattern to copy if a future feature needs a narrow, owner-facing write to an otherwise script-only table: grant only the specific columns, never the whole table.
+`tenants` is otherwise SELECT-only to `APP_ROLE`, and only its own row (see the RLS section below), but an owner can update their own tenant's address fields via `GET /tenant` / `PUT /tenant/address` (`server/plugins/tenant/`), and its kitchen pace via `PUT /tenant/kitchen-pace` (20261221120000_kitchen_pace.js extends the grant) — a column-level `GRANT UPDATE (address_line1, ...)` plus a policy scoped to `id = app_current_tenant_id()` (20261102120400_tenant_address_write.js), not a table-level grant. This is the pattern to copy if a future feature needs a narrow, owner-facing write to an otherwise script-only table: grant only the specific columns, never the whole table.
 
 ## Product pictures (selloutPizza/specs/006-product-images)
 
@@ -77,6 +77,15 @@ Pictures are written only by `PUT /product/image` (multipart upload) and `DELETE
   - **These event types must be enabled on the Stripe webhook endpoint** (test and live).
 - **Tests.** They swap Stripe for `_tests/fakeStripeRefunds.js` with `setStripeRefundClient`, and emails with `setRefundEmailSender`. `_tests/stripeLive.test.js` is the opt-in real test-mode check (`STRIPE_E2E=1`).
 - **Rule.** The generic cart routes can read the refund columns but never write them (`CartService.withoutRefundColumns`).
+
+## Wait estimate (selloutPizza/specs/009-wait-estimate)
+
+`server/plugins/service/QueueEstimate.js` estimates when a paid order will be ready. It counts the pizzas of earlier unfinished orders in the same service, plus the order's own. Only pizzas count: it uses `pizzaItemsQuery` from `ServiceStock.js` and `SOLD_QTY`, and leaves out fully refunded orders.
+
+- **Pace:** the owner's setting (`tenants.minutes_per_batch` and `oven_capacity`, `PUT /tenant/kitchen-pace`) is used until the service has 3 completed orders. After that it's the service's measured pace, kept within 3× of the setting.
+- **In-progress orders:** an order in the oven counts down one bake from when it went in.
+- **Where it shows:** `GET /orders/confirmation` spreads the result in (`kitchen_status`, `orders_ahead`, `wait_minutes`, `estimated_ready_at`). The receipt email shows `ready_estimate` (`formatWaitRange`). The checkout code computes it in a savepoint, so it can never fail a paid order.
+- **Postmark:** after changing `scripts/createReceiptTemplate.js`, re-run `npm run create-receipt-template` so Postmark has the new template.
 
 ## Plugin architecture
 

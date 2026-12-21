@@ -232,7 +232,9 @@ describe('POST /api/v1/cart/checkout', () => {
             await ownerQuery('carts').where({ id: cartId }).update({
                 closed_at: new Date(),
                 pickup_code: 417,
-                billing_email: 'jane@example.com'
+                billing_email: 'jane@example.com',
+                kitchen_status: 'queued',
+                kitchen_status_updated_at: new Date()
             });
 
             const res = await confirmation(sessionId);
@@ -244,6 +246,9 @@ describe('POST /api/v1/cart/checkout', () => {
             expect(res.result.data.items).to.have.length(1);
             expect(res.result.data.items[0]).to.include({ title: 'Test Pizza', qty: 1 });
             expect(res.result.data.grand_total).to.be.a.number();
+            // The wait estimate fields (specs/009-wait-estimate). This test's product isn't a
+            // pizza, so there's no wait to estimate; queueEstimate.test.js covers the numbers.
+            expect(res.result.data).to.include({ kitchen_status: 'queued', orders_ahead: 0, wait_minutes: null, estimated_ready_at: null });
         });
 
         it('404s for an unknown or malformed session id', async () => {
