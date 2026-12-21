@@ -188,30 +188,29 @@ Setup, once per environment, before deploying a server that has these routes:
 
 Without the key the rest of the server works, and picture uploads fail with 502.
 
-## Email alerts (specs/005-email-open-alerts)
+## "We're open" text alerts
 
-Visitors can leave their email on the storefront to be notified when the shop is next open. Sending
-is always a deliberate, staff-only action — creating or editing a service window never emails
-anyone on its own.
+Visitors can leave their mobile number on the storefront, or tap a button after ordering, to get a
+text when the shop next opens. They're only added once they reply YES to a confirmation text, and
+STOP takes them off. Sending is always a deliberate, staff-only action: creating or editing a
+service window never texts anyone on its own. (This replaced the earlier email list, which was
+dropped.)
 
 | Route | Purpose |
 |-------|---------|
-| `POST /api/v1/subscribers` | Store callers (Basic auth with the store API key). Subscribes an email; re-subscribing an already-unsubscribed address reactivates the same row (same `unsubscribe_token`), not a new one. |
-| `GET /api/v1/subscribers` / `GET /api/v1/subscribers/count` | Admin. Lists/counts the caller tenant's subscribers. |
-| `DELETE /api/v1/subscriber?id=` | Admin. Unsubscribes (not a hard delete — same state as self-service unsubscribe). |
-| `GET /api/v1/subscribers/unsubscribe?token=` | Public, no auth at all. Always returns the same generic success response, even for an unknown or malformed token, so the link can never be used to probe which addresses are subscribed. |
-| `POST /api/v1/services/notify?id=` | Admin. Staff's explicit "Notify subscribers" action for a specific service window — sends to every currently-subscribed address and records a `notification_sends` audit row. |
+| `POST /api/v1/subscribers` | Store key. Signs a phone up as pending and texts the confirmation. Same answer whatever the number's state, so it can't be used to probe who's subscribed. |
+| `POST /api/v1/subscribers/from-order` | Store key. The same, with the phone from a paid order (by Checkout Session id). |
+| `POST /api/v1/sms/inbound` | Twilio's webhook for replies (YES, STOP, START), checked against `X-Twilio-Signature`. |
+| `GET /api/v1/subscribers` / `GET /api/v1/subscribers/count` | Admin. Lists subscribers / counts confirmed ones. |
+| `DELETE /api/v1/subscriber?id=` | Admin. Opts the number out (not a hard delete). |
+| `POST /api/v1/services/notify?id=` | Admin. "Notify subscribers": texts every confirmed subscriber and pushes to every browser subscription, then records a `notification_sends` row. Refused (409 `quiet_hours`) outside 8am-8pm shop time when there are text subscribers. |
 
-**Postmark setup**: emails go out through Postmark's **Broadcast** message stream, not the
-transactional one — this is a one-to-many send to an opt-in list, and Postmark separates the two
-for deliverability/reputation reasons. In the Postmark dashboard, create a Broadcast stream (its ID
-is literally `broadcast`) on the server you're using, then set `POSTMARK_API_KEY` to that server's
-token and `EMAIL_INFO` to the verified sender address, both in `.env`. Until that stream exists,
-`POST /services/notify` will fail (`502`) for every send attempt.
+**Twilio setup**:
 
-For real (non-mocked) test coverage without a live account or without actually delivering mail,
-use Postmark's own sandbox token, `POSTMARK_API_TEST` — Postmark accepts and processes the request
-normally but never delivers it. The notification test suite uses this automatically.
+1. Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_MESSAGING_SERVICE_SID` or `TWILIO_FROM_NUMBER`.
+2. On the Twilio number (or its Messaging Service), set "A message comes in" to `POST https://<server>/api/v1/sms/inbound`.
+3. Set `TWILIO_INBOUND_URL` to exactly that URL. The signature is computed over it, and it can't be rebuilt reliably from behind Render's proxy.
+4. Twilio answers STOP/START/HELP itself (Advanced Opt-Out). This server only replies to YES.
 
 ## Multi-tenancy (specs/004-multi-tenant-supabase)
 

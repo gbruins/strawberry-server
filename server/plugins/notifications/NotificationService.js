@@ -1,6 +1,5 @@
 import postmark from 'postmark';
 import { formatInTimeZone } from 'date-fns-tz';
-import { getStorefrontUrl } from '../../utils/storefrontUrl.js';
 
 // Not cached as a module-level singleton: a fresh client is cheap to construct (no connection
 // pooling to lose), and this way a changed POSTMARK_API_KEY always takes effect immediately —
@@ -11,10 +10,8 @@ function getClient() {
     if (!process.env.POSTMARK_API_KEY) {
         throw new Error('POSTMARK_API_KEY is not set');
     }
-    // A notify call holds the request's own Postgres transaction open for as long as this call
-    // takes (research.md #2 — awaited, not fire-and-forget) — the postmark client's own default
-    // timeout is 60s (found by QA review), which could otherwise tie up one of this app's 10
-    // pooled connections for a full minute per slow/hanging call during a real Postmark outage.
+    // The postmark client's own default timeout is 60s; a hanging call during a Postmark outage
+    // shouldn't hold a request (and its pooled connection) that long.
     return new postmark.ServerClient(process.env.POSTMARK_API_KEY, { timeout: 10 });
 }
 
@@ -28,15 +25,6 @@ export function formatWindow(service, timezone) {
 
     const end = formatInTimeZone(new Date(service.end_at), timezone, 'h:mm a zzz');
     return `${start} – ${end}`;
-}
-
-function escapeHtml(value) {
-    return String(value ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
 }
 
 /**
@@ -66,9 +54,9 @@ export function formatTenantAddress(tenant = {}) {
     };
 }
 
-// "https://www.selloutpizza.com" reads as "selloutpizza.com" in the email body, while the link
+// "https://www.selloutpizza.com" reads as "selloutpizza.com" in a message, while the link
 // itself still goes to the full storefront URL
-function displayHost(url) {
+export function displayHost(url) {
     try {
         return new URL(url).hostname.replace(/^www\./, '');
     }
@@ -78,87 +66,18 @@ function displayHost(url) {
 }
 
 /**
- * The subject and bodies of the "we're open" email. No "Order now" button: staff often send
- * this before the service starts, when ordering isn't possible yet, so the link only invites
- * people to look at the menu and order once it opens.
- *
- * @param {{ service: object, tenant: object, storefrontUrl: string }} args
- * @returns {{ subject: string, textBody: string, htmlBody: string }}
+ * "10–15 minutes" for a wait estimate: the 5-minute
+ * window the estimate falls in, never below "5–10". The storefront's OrderEta shows the same
+ * range. Null when there's no estimate.
  */
-export function buildOpeningEmail({ service, tenant, storefrontUrl }) {
-    const windowText = formatWindow(service, tenant.timezone);
-    const host = displayHost(storefrontUrl);
-    const address = formatTenantAddress(tenant);
-    const nudge = 'Pizzas are limited, so order early before we sell out.';
-    const addressLines = address
-        ? [address.line1, address.line2, address.cityStateZip].filter(Boolean)
-        : [];
-
-    const subject = `${tenant.name} is open ${windowText}`;
-
-    const text = [
-        `${tenant.name} is open: ${windowText}`,
-        service.notes || null,
-        `See the menu and place your order at ${host}:\n${storefrontUrl}`,
-        nudge,
-        address ? ['Pickup at:', ...addressLines, address.phone].filter(Boolean).join('\n') : null
-    ];
-
-    const p = 'margin:0 0 16px;';
-    const html = [
-        `<p style="${p}">${escapeHtml(tenant.name)} is open:</p>`,
-        `<p style="${p}font-size:18px;"><strong>${escapeHtml(windowText)}</strong></p>`,
-        service.notes ? `<p style="${p}white-space:pre-line;">${escapeHtml(service.notes)}</p>` : null,
-        `<p style="${p}">See the menu and place your order at <a href="${escapeHtml(storefrontUrl)}" style="color:#c2410c;font-weight:bold;">${escapeHtml(host)}</a></p>`,
-        `<p style="${p}">${escapeHtml(nudge)}</p>`,
-        address
-            ? `<p style="${p}"><strong>Pickup at:</strong><br>${[...addressLines, address.phone].filter(Boolean).map(escapeHtml).join('<br>')}</p>`
-            : null
-    ];
-
-    return {
-        subject,
-        textBody: text.filter(Boolean).join('\n\n'),
-        htmlBody: `<div style="max-width:560px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;color:#1f2937;">${html.filter(Boolean).join('')}</div>`
-    };
-}
-
-/**
- * Sends one "we're open" notification to every given recipient via Postmark's Broadcast
- * message stream (research.md #1) — never the transactional stream. Returns per-recipient
- * success/failure (Postmark's Batch API reports each message individually) so a caller can
- * log partial failures without treating the whole send as failed.
- *
- * @param {{ service: object, tenant: { name: string, timezone: string }, recipients: string[] }} args
- */
-export async function sendOpeningNotification({ service, tenant, recipients }) {
-    if (!recipients.length) {
-        return [];
+export function formatWaitRange(minutes) {
+    if (!Number.isFinite(minutes)) {
+        return null;
     }
 
-    const { subject, textBody, htmlBody } = buildOpeningEmail({ service, tenant, storefrontUrl: getStorefrontUrl() });
+    const low = Math.max(5, Math.floor(minutes / 5) * 5);
 
-    const messages = recipients.map((email) => ({
-        From: process.env.EMAIL_INFO,
-        To: email,
-        Subject: subject,
-        TextBody: textBody,
-        HtmlBody: htmlBody,
-        MessageStream: 'broadcast'
-    }));
-
-    const results = await getClient().sendEmailBatch(messages);
-
-    // Correlate by index against the original `recipients`, not `result.To` — found by QA
-    // review: Postmark's batch API omits `To` entirely on a failed entry (only a successful
-    // one includes it), so logging result.email for a failure always logged `undefined`,
-    // losing the one piece of information partial-failure logging exists to provide. The
-    // batch API preserves request order, so index correlation is reliable.
-    return results.map((result, i) => ({
-        email: recipients[i],
-        success: result.ErrorCode === 0,
-        message: result.Message
-    }));
+    return `${low}–${low + 5} minutes`;
 }
 
 function formatCurrency(cents, currency = 'usd') {
@@ -168,24 +87,19 @@ function formatCurrency(cents, currency = 'usd') {
 
 /**
  * Sends the post-purchase receipt (pickup code + itemized order) on Postmark's transactional
- * stream, via a dashboard-managed template ("order-receipt") rather than inline HTML like
- * sendOpeningNotification above — the itemized line-item loop reads far more cleanly as
- * Handlebars' {{#each items}} than as string concatenation, and a template stays editable
- * without a deploy.
- *
- * Deliberately uses EMAIL_ORDERS, not EMAIL_INFO: Postmark's own guidance (and its dashboard's
- * broadcast-stream setup page) is to isolate a transactional sender's reputation from the
- * broadcast stream's — broadcast mail has inherently higher bounce/complaint rates, which would
- * otherwise drag down deliverability of a receipt the customer is actively expecting.
+ * stream, via a dashboard-managed template ("order-receipt") rather than inline HTML — the
+ * itemized line-item loop reads far more cleanly as Handlebars' {{#each items}} than as string
+ * concatenation, and a template stays editable without a deploy.
  *
  * Open/click tracking is disabled, matching Postmark's best-practice guidance for sensitive,
  * already-expected transactional mail (receipts, password resets).
  *
  * @param {{ tenantName: string, billingEmail: string, pickupCode: number, currency: string,
  *   items: { name: string, quantity: number, price: number }[], subtotal: number, tax: number,
- *   total: number }} args
+ *   total: number, waitMinutes?: number|null }} args  waitMinutes: the wait estimate when the
+ *   order was paid (QueueEstimate.js); the template shows it only when present
  */
-export async function sendReceiptEmail({ tenantName, billingEmail, pickupCode, currency, items, subtotal, tax, total }) {
+export async function sendReceiptEmail({ tenantName, billingEmail, pickupCode, currency, items, subtotal, tax, total, waitMinutes = null }) {
     if (!process.env.EMAIL_ORDERS) {
         throw new Error('EMAIL_ORDERS is not set');
     }
@@ -197,6 +111,8 @@ export async function sendReceiptEmail({ tenantName, billingEmail, pickupCode, c
         TemplateModel: {
             tenant_name: tenantName,
             pickup_code: String(pickupCode),
+            // A string or false: the template uses it as a section with {{.}} inside
+            ready_estimate: formatWaitRange(waitMinutes) || false,
             items: (items || []).map((item) => ({
                 name: item.name,
                 quantity: item.quantity,
@@ -246,6 +162,23 @@ export async function sendRefundEmail({ tenantName, billingEmail, pickupCode, cu
 }
 
 /**
+ * The order-ready template's stage wording: "is in the oven" or "is ready". `ready_estimate`
+ * is a string or false, used as a section with {{.}} inside it.
+ */
+export function orderStageWording(stage, waitMinutes = null) {
+    if (stage === 'oven') {
+        return {
+            status: 'is in the oven',
+            headline: 'is in the oven!',
+            hint: 'Head over now so it\'s hot when you get here.',
+            ready_estimate: formatWaitRange(waitMinutes) || false
+        };
+    }
+
+    return { status: 'is ready', headline: 'is ready for pickup!', hint: 'Come grab it while it\'s hot.', ready_estimate: false };
+}
+
+/**
  * Sends the Kitchen Display System's completion notice — order number (pickup_code) plus where
  * to pick it up — when a kitchen ticket is marked 'completed' (CartController.
  * updateKitchenStatusHandler). Same transactional-stream/no-tracking choices as
@@ -258,11 +191,17 @@ export async function sendRefundEmail({ tenantName, billingEmail, pickupCode, cu
  * filled it in yet — the email must still send, just without pretending to know where to
  * pick up, rather than failing the send entirely.
  *
- * @param {{ tenantName: string, billingEmail: string, pickupCode: number,
+ * Also the email fallback for the "in the oven" alert (kitchenAlerts.js), when the customer
+ * can't be texted: `stage` 'oven' swaps the wording and
+ * adds the wait estimate. The wording is passed as plain variables rather than template
+ * conditionals, for the Mustache scoping reason below.
+ *
+ * @param {{ stage?: 'oven'|'ready', tenantName: string, billingEmail: string, pickupCode: number,
+ *   waitMinutes?: number|null,
  *   tenantAddress: { address_line1?: string, address_line2?: string, address_city?: string,
  *     address_state?: string, address_postal_code?: string, address_phone?: string } }} args
  */
-export async function sendOrderReadyEmail({ tenantName, billingEmail, pickupCode, tenantAddress = {} }) {
+export async function sendOrderReadyEmail({ stage = 'ready', tenantName, billingEmail, pickupCode, waitMinutes = null, tenantAddress = {} }) {
     if (!process.env.EMAIL_ORDERS) {
         throw new Error('EMAIL_ORDERS is not set');
     }
@@ -280,6 +219,7 @@ export async function sendOrderReadyEmail({ tenantName, billingEmail, pickupCode
         TemplateModel: {
             tenant_name: tenantName,
             pickup_code: String(pickupCode),
+            ...orderStageWording(stage, waitMinutes),
             address: address ? {
                 line1: address.line1,
                 line2: address.line2,

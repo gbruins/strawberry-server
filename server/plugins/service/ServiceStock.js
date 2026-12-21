@@ -27,7 +27,7 @@ export const SOLD_QTY = '(ci.qty - ci.restocked_qty)';
  * Only products whose product type is Pizza count toward inventory, holds and
  * the per-order cap. Drinks, sides and anything else are ignored.
  */
-function pizzaItemsQuery(knex) {
+export function pizzaItemsQuery(knex) {
     return knex('cart_items as ci')
         .join('carts as c', 'c.id', 'ci.cart_id')
         .join('products as p', knex.raw(`p.id = (ci.product->>'id')::uuid`))

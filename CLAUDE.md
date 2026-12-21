@@ -43,7 +43,7 @@ needs undoing, write a new forward migration that reverses it rather than trusti
 
 ## Owner self-service writes to a control-plane table
 
-`tenants` is otherwise SELECT-only to `APP_ROLE`, and only its own row (see the RLS section below), but an owner can update their own tenant's address fields via `GET /tenant` / `PUT /tenant/address` (`server/plugins/tenant/`) — a column-level `GRANT UPDATE (address_line1, ...)` plus a policy scoped to `id = app_current_tenant_id()` (20261102120400_tenant_address_write.js), not a table-level grant. This is the pattern to copy if a future feature needs a narrow, owner-facing write to an otherwise script-only table: grant only the specific columns, never the whole table.
+`tenants` is otherwise SELECT-only to `APP_ROLE`, and only its own row (see the RLS section below), but an owner can update their own tenant's address fields via `GET /tenant` / `PUT /tenant/address` (`server/plugins/tenant/`), and its kitchen pace via `PUT /tenant/kitchen-pace` (20261221120000_kitchen_pace.js extends the grant) — a column-level `GRANT UPDATE (address_line1, ...)` plus a policy scoped to `id = app_current_tenant_id()` (20261102120400_tenant_address_write.js), not a table-level grant. This is the pattern to copy if a future feature needs a narrow, owner-facing write to an otherwise script-only table: grant only the specific columns, never the whole table.
 
 ## Product pictures (selloutPizza/specs/006-product-images)
 
@@ -77,6 +77,15 @@ Pictures are written only by `PUT /product/image` (multipart upload) and `DELETE
   - **These event types must be enabled on the Stripe webhook endpoint** (test and live).
 - **Tests.** They swap Stripe for `_tests/fakeStripeRefunds.js` with `setStripeRefundClient`, and emails with `setRefundEmailSender`. `_tests/stripeLive.test.js` is the opt-in real test-mode check (`STRIPE_E2E=1`).
 - **Rule.** The generic cart routes can read the refund columns but never write them (`CartService.withoutRefundColumns`).
+
+## Wait estimate
+
+`server/plugins/service/QueueEstimate.js` estimates when a paid order will be ready. It counts the pizzas of earlier unfinished orders in the same service, plus the order's own. Only pizzas count: it uses `pizzaItemsQuery` from `ServiceStock.js` and `SOLD_QTY`, and leaves out fully refunded orders.
+
+- **Pace:** the owner's setting (`tenants.minutes_per_batch` and `oven_capacity`, `PUT /tenant/kitchen-pace`) is used until the service has 3 completed orders. After that it's the service's measured pace, kept within 3× of the setting.
+- **In-progress orders:** an order in the oven counts down one bake from when it went in.
+- **Where it shows:** `GET /orders/confirmation` spreads the result in (`kitchen_status`, `orders_ahead`, `wait_minutes`, `estimated_ready_at`). The receipt email shows `ready_estimate` (`formatWaitRange`). The checkout code computes it in a savepoint, so it can never fail a paid order.
+- **Postmark:** after changing `scripts/createReceiptTemplate.js`, re-run `npm run create-receipt-template` so Postmark has the new template.
 
 ## Leaderboard
 
@@ -112,13 +121,34 @@ Hapi's `auth: { strategies: [a, b] }` only falls through from `a` to `b` when `a
 
 ## Email
 
-`server/plugins/notifications/NotificationService.js` sends via Postmark. Two stream types: broadcast (`sendOpeningNotification`, inline HTML) vs transactional/outbound (`sendReceiptEmail`, fired synchronously from `CheckoutService.completeCartFromSession()`). Templates are managed in Postmark's dashboard and referenced only by alias string — there's no local templates directory. Provisioning is idempotent (create-or-update-by-alias) via scripts named `scripts/create*Template.js` (e.g. `createReceiptTemplate.js`).
+`server/plugins/notifications/NotificationService.js` sends via Postmark, transactional ("outbound") stream only: receipts (`sendReceiptEmail`, fired from `CheckoutService.completeCartFromSession()`), order alerts when a text can't go out, and refunds. The "we're open" email list and its broadcast stream were removed in favour of texts. Templates are managed in Postmark's dashboard and referenced only by alias string — there's no local templates directory. Provisioning is idempotent (create-or-update-by-alias) via scripts named `scripts/create*Template.js` (e.g. `createReceiptTemplate.js`).
+
+## Order alerts by text
+
+When a kitchen ticket moves to `in_progress`, the customer gets an "in the oven" alert with the wait estimate. When it moves to `completed`, they get a "ready" alert. This is `server/plugins/kitchen/kitchenAlerts.js`, called from `PUT /cart/kitchen-status`.
+
+- **Send once:** each stage is claimed in the request transaction with a conditional update on `carts.kitchen_oven_alert_sent_at` / `kitchen_ready_alert_sent_at`. A stage never alerts twice, even if a ticket goes back and forward.
+- **After the response:** alerts are sent from `onPostResponse` (registered in the cart plugin).
+- **Text first, then email:** it texts `billing_phone` through Twilio (`server/plugins/sms/SmsService.js`, plain `fetch`, no SDK). It falls back to the `order-ready` email (with stage wording from `orderStageWording`) when there's no usable phone, texting isn't configured, or Twilio refuses. Error 21610 means the customer replied STOP.
+- **Turning it off:** with no `TWILIO_*` env, texting is off and every alert goes by email.
+- **Consent:** the Stripe Checkout consent line is `SMS_CONSENT_TEXT` in `StripeService.js`. Keep it in step with the Twilio sender registration.
+- **Tests:** `setKitchenAlertSenders()` / `setSmsClient()` swap in fakes.
+
+## "We're open" texts
+
+`server/plugins/smsSubscribers/` replaced the email list; it uses the same admin paths (`/subscribers`, `/subscribers/count`, `DELETE /subscriber`).
+
+- **Signup:** `POST /subscribers` (form) and `/subscribers/from-order` (the order-complete button) create a `pending` row with the consent text the storefront showed, then text a confirmation. A phone gets one confirmation text per 10 minutes, and an IP gets 10 signups per hour. The reply is the same whatever the number's state.
+- **Replies:** `POST /sms/inbound` is Twilio's webhook, checked against `X-Twilio-Signature` over `TWILIO_INBOUND_URL`. It calls the SECURITY DEFINER `sms_subscriber_reply()`: YES confirms, STOP opts out for every shop (Twilio blocks the number anyway), START restores confirmed rows. It is plpgsql, because a SQL-language version fails on its data-modifying CTE.
+- **Sending:** `POST /services/notify` texts `active` rows (`openingTexts.js`), marks Twilio 21610 numbers `opted_out`, and refuses texting outside 8am-8pm shop time (409 `quiet_hours`). Tests set the clock with `setNotifyClock()`.
+- **Character set:** `SmsService.toGsm()` swaps typographic punctuation for ASCII, so a text isn't billed as 2-3 segments.
+- **Storefront flags:** `GET /services/next` returns `sms_alerts` (texting configured), and the order confirmation returns `sms_alerts` (that phone's signup status).
 
 ## Web Push (storefront PWA)
 
 `server/plugins/pushSubscriptions/`: `GET /push/public-key`, `POST /push/subscriptions` (upsert on `(tenant_id, endpoint)`) and `POST /push/unsubscribe` use the store key; `GET /push/subscriptions/count` is admin. `push_subscriptions` has the usual `tenant_isolation` RLS (`20261218120000_push_subscriptions.js`). The unsubscribe is a POST body, not a query string, so the endpoint (which lets anyone push to that browser) stays out of URLs and logs.
 
-`POST /services/notify` sends email and push together (`NotificationController`): the channels are independent, the action is 502 only when *neither* reached anyone, and `notification_sends.push_count` records the push half. Push sends run 10 at a time with a 10s timeout and a 12h TTL (`PushService.js`); 404/410 responses delete the subscription. If every subscription was gone and there are no email subscribers, it's a 200 "nobody to notify" so the deletes commit.
+`POST /services/notify` sends texts and push together (`NotificationController`): the channels are independent, the action is 502 only when *neither* reached anyone, and `notification_sends.sms_count` / `push_count` record each half. Push sends run 10 at a time with a 10s timeout and a 12h TTL (`PushService.js`); 404/410 responses delete the subscription. If every subscription was gone and there are no text subscribers, it's a 200 "nobody to notify" so the deletes commit.
 
 One VAPID key pair (`VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY`/`VAPID_SUBJECT`) serves every tenant; generate with `npm run make-vapid-keys` and don't rotate it casually, since every saved subscription is bound to the public key. Tests swap the sender with `setWebPushClient` (`_tests/fakeWebPush.js`); `PushService.test.js` also builds a real encrypted, VAPID-signed request offline.
 

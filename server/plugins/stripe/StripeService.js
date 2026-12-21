@@ -1,5 +1,14 @@
 import Stripe from 'stripe';
 
+// Shown by the pay button: the consent for order-status texts. The phone is the one Stripe
+// collects above. The same wording is in
+// the Twilio sender registration, so change both together.
+export const SMS_CONSENT_TEXT = {
+    submit: {
+        message: 'We\'ll text order updates to the phone number you enter. Msg & data rates may apply. Reply STOP to opt out.'
+    }
+};
+
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 
 /*****************
@@ -248,6 +257,7 @@ async function createCheckoutSession({
             expires_at: Math.floor(Date.now() / 1000) + 31 * 60,
             billing_address_collection: 'required',
             phone_number_collection: { enabled: true },
+            custom_text: SMS_CONSENT_TEXT,
             ...(clientReferenceId ? { client_reference_id: clientReferenceId } : {}),
             ...(automaticTax ? { automatic_tax: { enabled: true } } : {}),
         });
@@ -304,6 +314,7 @@ async function createEmbeddedCheckoutSession({
             expires_at: Math.floor(Date.now() / 1000) + 31 * 60,
             billing_address_collection: 'required',
             phone_number_collection: { enabled: true },
+            custom_text: SMS_CONSENT_TEXT,
             ...(clientReferenceId ? { client_reference_id: clientReferenceId } : {}),
             ...(automaticTax ? { automatic_tax: { enabled: true } } : {}),
         });

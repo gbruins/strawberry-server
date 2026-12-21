@@ -61,7 +61,7 @@ describe('Service delete', () => {
     it('deletes a service with abandoned carts and notification history', { timeout: 15000 }, async () => {
         const serviceId = await createService();
         const cartId = await addCart(serviceId, { checkout_expires_at: new Date(Date.now() - 60000) });
-        await ownerQuery('notification_sends').insert({ tenant_id: tenant.tenantId, service_id: serviceId, recipient_count: 3 });
+        await ownerQuery('notification_sends').insert({ tenant_id: tenant.tenantId, service_id: serviceId, sms_count: 3 });
 
         const res = await deleteService(serviceId);
 

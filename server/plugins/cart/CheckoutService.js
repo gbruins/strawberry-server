@@ -7,6 +7,8 @@ import { touchServiceActivity } from '../service/ServiceActivity.js';
 import { getOfferedProductIds, itemUnavailable } from '../service/ServiceAvailability.js';
 import { allocatePickupCode } from './PickupCodeService.js';
 import { sendReceiptEmail } from '../notifications/NotificationService.js';
+import { getQueueEstimate } from '../service/QueueEstimate.js';
+import { normalizePhone } from '../sms/SmsService.js';
 import { getStorefrontUrl } from '../../utils/storefrontUrl.js';
 import { getStripeRefundClient } from '../refunds/stripeRefunds.js';
 import {
@@ -23,7 +25,7 @@ const ProductSvc = new ProductService();
 
 const CHECKOUT_SESSION_ID_PREFIX = 'cs_';
 
-const isSessionId = (value) => typeof value === 'string' && value.startsWith(CHECKOUT_SESSION_ID_PREFIX);
+export const isSessionId = (value) => typeof value === 'string' && value.startsWith(CHECKOUT_SESSION_ID_PREFIX);
 
 const clearSession = (cartId, sessionId, trx = db) => {
     return trx('carts')
@@ -429,6 +431,19 @@ export async function completeCartFromSession(session) {
 
         await touchServiceActivity(tenantId, trx);
 
+        // Never fail a paid order over the estimate: it's a nice-to-have line in the receipt.
+        // A savepoint, so a failed query doesn't abort the order's transaction.
+        let estimate = null;
+
+        if(billing.billing_email) {
+            try {
+                estimate = await trx.transaction((savepoint) => getQueueEstimate(cartId, {}, savepoint));
+            }
+            catch(err) {
+                global.logger.error(err, { meta: { cart_id: cartId } });
+            }
+        }
+
         // Gathered here, inside the transaction, so the actual Postmark call below can happen
         // entirely after commit without any further tenant-scoped reads (RLS tenant context is
         // transaction-local — see set_config's `true` third arg above — so it's gone once this
@@ -448,7 +463,8 @@ export async function completeCartFromSession(session) {
                 })),
                 subtotal: serverCart?.price_subtotal || 0,
                 tax: salesTax,
-                total: (serverCart?.price_subtotal || 0) + salesTax
+                total: (serverCart?.price_subtotal || 0) + salesTax,
+                waitMinutes: estimate?.wait_minutes ?? null
             } : null
         };
     });
@@ -514,11 +530,18 @@ export async function getOrderConfirmation(sessionId, trx = db) {
     }
 
     const order = await CartSvc.fetchOne({ where: { id: cart.id }, trx });
+    const phone = normalizePhone(order.billing_phone);
+    // For the order page's "text me when you open next time" button
+    const smsSignup = phone ? await trx('sms_subscribers').where({ phone }).first('status') : null;
 
     return {
         status: 'complete',
         pickup_code: order.pickup_code,
         billing_email: order.billing_email,
+        // Whether order alerts will come by text (the number itself never goes to the browser)
+        has_phone: Boolean(phone),
+        // 'pending', 'active', 'opted_out' or null: whether this phone gets "we're open" texts
+        sms_alerts: smsSignup?.status ?? null,
         items: (order.cart_items || []).map((item) => ({
             id: item.id,
             title: item.product?.title || null,
@@ -527,6 +550,8 @@ export async function getOrderConfirmation(sessionId, trx = db) {
         })),
         price_subtotal: order.price_subtotal || 0,
         sales_tax: order.sales_tax || 0,
-        grand_total: order.grand_total || 0
+        grand_total: order.grand_total || 0,
+        // kitchen_status, orders_ahead, wait_minutes, estimated_ready_at
+        ...await getQueueEstimate(cart.id, {}, trx)
     };
 }

@@ -2,6 +2,9 @@ import Boom from '@hapi/boom';
 
 const ADDRESS_FIELDS = ['address_line1', 'address_line2', 'address_city', 'address_state', 'address_postal_code', 'address_phone'];
 
+// How fast the kitchen bakes, read by QueueEstimate.js
+const PACE_FIELDS = ['minutes_per_batch', 'oven_capacity'];
+
 export default class TenantController {
 
     /**
@@ -14,7 +17,7 @@ export default class TenantController {
         try {
             const tenant = await request.app.trx('tenants')
                 .where({ id: request.app.tenantId })
-                .first('id', 'name', 'timezone', 'status', ...ADDRESS_FIELDS);
+                .first('id', 'name', 'timezone', 'status', ...ADDRESS_FIELDS, ...PACE_FIELDS);
 
             return h.apiSuccess(tenant);
         }
@@ -43,6 +46,30 @@ export default class TenantController {
                 .where({ id: request.app.tenantId })
                 .update(payload)
                 .returning(['id', ...ADDRESS_FIELDS]);
+
+            return h.apiSuccess(updated);
+        }
+        catch (err) {
+            global.logger.error(err);
+            throw Boom.badRequest(err.message);
+        }
+    }
+
+
+    /**
+     * PUT /tenant/kitchen-pace — how long one bake takes and how many pizzas fit in the oven,
+     * for the customer's wait estimate. Same narrow column-level GRANT as the address
+     * (20261221120000_kitchen_pace.js).
+     */
+    async updateKitchenPaceHandler(request, h) {
+        try {
+            const [updated] = await request.app.trx('tenants')
+                .where({ id: request.app.tenantId })
+                .update({
+                    minutes_per_batch: request.payload.minutes_per_batch,
+                    oven_capacity: request.payload.oven_capacity
+                })
+                .returning(['id', ...PACE_FIELDS]);
 
             return h.apiSuccess(updated);
         }

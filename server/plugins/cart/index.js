@@ -1,5 +1,6 @@
 import Joi from 'joi';
 import CartController from './CartController.js';
+import { sendQueuedKitchenAlerts } from '../kitchen/kitchenAlerts.js';
 import CartItemController from './CartItemController.js';
 import {
     getGenericConfig_SEARCH,
@@ -16,6 +17,9 @@ export const cartPlugin = {
     register: async function (server, options) {
         const Ctrl = new CartController();
         const CartItemCtrl = new CartItemController();
+
+        // Order alerts by text or email, after the kitchen-status response (kitchenAlerts.js)
+        server.ext('onPostResponse', sendQueuedKitchenAlerts);
 
         server.route([
             getGenericConfig_SEARCH(Ctrl, {
