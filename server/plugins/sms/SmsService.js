@@ -51,6 +51,16 @@ export function normalizePhone(raw) {
 }
 
 
+// Characters outside the GSM-7 set (curly quotes, dashes, emoji) make a carrier send the whole
+// text as UCS-2, which fits 70 characters a segment instead of 160: two or three times the
+// cost. Typographic punctuation is swapped for plain ASCII before sending.
+const GSM_REPLACEMENTS = [[/[\u2013\u2014]/g, '-'], [/[\u2018\u2019]/g, '\''], [/[\u201C\u201D]/g, '"'], [/\u2026/g, '...']];
+
+export function toGsm(text) {
+    return GSM_REPLACEMENTS.reduce((out, [pattern, plain]) => out.replace(pattern, plain), String(text));
+}
+
+
 const twilioClient = {
     async send({ to, body }) {
         const sid = process.env.TWILIO_ACCOUNT_SID;
@@ -104,5 +114,5 @@ export async function sendSms({ to, body }) {
         throw new SmsError('Not a usable phone number');
     }
 
-    return _client.send({ to: phone, body });
+    return _client.send({ to: phone, body: toGsm(body) });
 }

@@ -117,7 +117,7 @@ Hapi's `auth: { strategies: [a, b] }` only falls through from `a` to `b` when `a
 
 ## Email
 
-`server/plugins/notifications/NotificationService.js` sends via Postmark. Two stream types: broadcast (`sendOpeningNotification`, inline HTML) vs transactional/outbound (`sendReceiptEmail`, fired synchronously from `CheckoutService.completeCartFromSession()`). Templates are managed in Postmark's dashboard and referenced only by alias string — there's no local templates directory. Provisioning is idempotent (create-or-update-by-alias) via scripts named `scripts/create*Template.js` (e.g. `createReceiptTemplate.js`).
+`server/plugins/notifications/NotificationService.js` sends via Postmark, transactional ("outbound") stream only: receipts (`sendReceiptEmail`, fired from `CheckoutService.completeCartFromSession()`), order alerts when a text can't go out, and refunds. The "we're open" email list and its broadcast stream were removed in favour of texts (selloutPizza/specs/012-sms-opening-alerts). Templates are managed in Postmark's dashboard and referenced only by alias string — there's no local templates directory. Provisioning is idempotent (create-or-update-by-alias) via scripts named `scripts/create*Template.js` (e.g. `createReceiptTemplate.js`).
 
 ## Order alerts by text (selloutPizza/specs/010-sms-order-alerts)
 
@@ -130,11 +130,21 @@ When a kitchen ticket moves to `in_progress`, the customer gets an "in the oven"
 - **Consent:** the Stripe Checkout consent line is `SMS_CONSENT_TEXT` in `StripeService.js`. Keep it in step with the Twilio sender registration.
 - **Tests:** `setKitchenAlertSenders()` / `setSmsClient()` swap in fakes.
 
+## "We're open" texts (selloutPizza/specs/012-sms-opening-alerts)
+
+`server/plugins/smsSubscribers/` replaced the email list; it uses the same admin paths (`/subscribers`, `/subscribers/count`, `DELETE /subscriber`).
+
+- **Signup:** `POST /subscribers` (form) and `/subscribers/from-order` (the order-complete button) create a `pending` row with the consent text the storefront showed, then text a confirmation. A phone gets one confirmation text per 10 minutes, and an IP gets 10 signups per hour. The reply is the same whatever the number's state.
+- **Replies:** `POST /sms/inbound` is Twilio's webhook, checked against `X-Twilio-Signature` over `TWILIO_INBOUND_URL`. It calls the SECURITY DEFINER `sms_subscriber_reply()`: YES confirms, STOP opts out for every shop (Twilio blocks the number anyway), START restores confirmed rows. It is plpgsql, because a SQL-language version fails on its data-modifying CTE.
+- **Sending:** `POST /services/notify` texts `active` rows (`openingTexts.js`), marks Twilio 21610 numbers `opted_out`, and refuses texting outside 8am-8pm shop time (409 `quiet_hours`). Tests set the clock with `setNotifyClock()`.
+- **Character set:** `SmsService.toGsm()` swaps typographic punctuation for ASCII, so a text isn't billed as 2-3 segments.
+- **Storefront flags:** `GET /services/next` returns `sms_alerts` (texting configured), and the order confirmation returns `sms_alerts` (that phone's signup status).
+
 ## Web Push (storefront PWA)
 
 `server/plugins/pushSubscriptions/`: `GET /push/public-key`, `POST /push/subscriptions` (upsert on `(tenant_id, endpoint)`) and `POST /push/unsubscribe` use the store key; `GET /push/subscriptions/count` is admin. `push_subscriptions` has the usual `tenant_isolation` RLS (`20261218120000_push_subscriptions.js`). The unsubscribe is a POST body, not a query string, so the endpoint (which lets anyone push to that browser) stays out of URLs and logs.
 
-`POST /services/notify` sends email and push together (`NotificationController`): the channels are independent, the action is 502 only when *neither* reached anyone, and `notification_sends.push_count` records the push half. Push sends run 10 at a time with a 10s timeout and a 12h TTL (`PushService.js`); 404/410 responses delete the subscription. If every subscription was gone and there are no email subscribers, it's a 200 "nobody to notify" so the deletes commit.
+`POST /services/notify` sends texts and push together (`NotificationController`): the channels are independent, the action is 502 only when *neither* reached anyone, and `notification_sends.sms_count` / `push_count` record each half. Push sends run 10 at a time with a 10s timeout and a 12h TTL (`PushService.js`); 404/410 responses delete the subscription. If every subscription was gone and there are no text subscribers, it's a 200 "nobody to notify" so the deletes commit.
 
 One VAPID key pair (`VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY`/`VAPID_SUBJECT`) serves every tenant; generate with `npm run make-vapid-keys` and don't rotate it casually, since every saved subscription is bound to the public key. Tests swap the sender with `setWebPushClient` (`_tests/fakeWebPush.js`); `PushService.test.js` also builds a real encrypted, VAPID-signed request offline.
 

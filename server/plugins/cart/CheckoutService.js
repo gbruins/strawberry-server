@@ -25,7 +25,7 @@ const ProductSvc = new ProductService();
 
 const CHECKOUT_SESSION_ID_PREFIX = 'cs_';
 
-const isSessionId = (value) => typeof value === 'string' && value.startsWith(CHECKOUT_SESSION_ID_PREFIX);
+export const isSessionId = (value) => typeof value === 'string' && value.startsWith(CHECKOUT_SESSION_ID_PREFIX);
 
 const clearSession = (cartId, sessionId, trx = db) => {
     return trx('carts')
@@ -530,13 +530,18 @@ export async function getOrderConfirmation(sessionId, trx = db) {
     }
 
     const order = await CartSvc.fetchOne({ where: { id: cart.id }, trx });
+    const phone = normalizePhone(order.billing_phone);
+    // For the order page's "text me when you open next time" button (specs/012-sms-opening-alerts)
+    const smsSignup = phone ? await trx('sms_subscribers').where({ phone }).first('status') : null;
 
     return {
         status: 'complete',
         pickup_code: order.pickup_code,
         billing_email: order.billing_email,
         // Whether order alerts will come by text (the number itself never goes to the browser)
-        has_phone: Boolean(normalizePhone(order.billing_phone)),
+        has_phone: Boolean(phone),
+        // 'pending', 'active', 'opted_out' or null: whether this phone gets "we're open" texts
+        sms_alerts: smsSignup?.status ?? null,
         items: (order.cart_items || []).map((item) => ({
             id: item.id,
             title: item.product?.title || null,

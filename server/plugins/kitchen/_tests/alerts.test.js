@@ -99,6 +99,7 @@ describe('Kitchen order alerts', () => {
     });
 
     it('texts when the order goes in the oven, with the wait, and again when it is ready', async () => {
+        // (the fake client sees the text before SmsService swaps the dash for a plain one)
         const cart = await order();
 
         expect((await move(cart, 'in_progress')).statusCode).to.equal(200);

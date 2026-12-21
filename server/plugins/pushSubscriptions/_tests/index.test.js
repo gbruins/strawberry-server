@@ -4,6 +4,8 @@ import { init } from '../../../index.js';
 import { createTestTenant, ownerQuery } from '../../../utils/testHelpers.js';
 import { setWebPushClient } from '../webPushClient.js';
 import { makeFakeWebPush } from './fakeWebPush.js';
+import { setSmsClient } from '../../sms/SmsService.js';
+import { setNotifyClock } from '../../notifications/NotificationController.js';
 
 export const lab = Lab.script();
 const { describe, it, before, after, afterEach } = lab;
@@ -24,12 +26,9 @@ describe('Push subscriptions', () => {
     const savedEnv = {};
 
     before({ timeout: 20000 }, async () => {
-        for (const k of ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'POSTMARK_API_KEY', 'EMAIL_INFO']) {
+        for (const k of ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY']) {
             savedEnv[k] = process.env[k];
         }
-
-        process.env.POSTMARK_API_KEY = 'POSTMARK_API_TEST';
-        process.env.EMAIL_INFO = 'test-sender@example.com';
 
         server = await init();
         tenantA = await createTestTenant({ name: 'Push tenant A', withApiKey: true });
@@ -168,7 +167,7 @@ describe('Push subscriptions', () => {
             const res = await notify();
 
             expect(res.statusCode).to.equal(200);
-            expect(res.result.data).to.equal({ sent: true, recipientCount: 0, pushCount: 1 });
+            expect(res.result.data).to.equal({ sent: true, smsCount: 0, pushCount: 1 });
 
             expect(fake.calls.map((c) => c.subscription.endpoint).sort()).to.equal([1, 2, 3].map((n) => subscription(n).endpoint));
             expect(fake.calls[0].payload.title).to.equal('Push tenant A is open');
@@ -180,11 +179,11 @@ describe('Push subscriptions', () => {
             expect(left[1].last_sent_at).to.equal(null);
 
             const [send] = await ownerQuery('notification_sends').where({ service_id: service.id });
-            expect(send.recipient_count).to.equal(0);
+            expect(send.sms_count).to.equal(0);
             expect(send.push_count).to.equal(1);
         });
 
-        it('is 502 and keeps no record when every push fails and there are no emails', { timeout: 20000 }, async () => {
+        it('is 502 and keeps no record when every push fails and there are no text subscribers', { timeout: 20000 }, async () => {
             await ownerQuery('notification_sends').where({ service_id: service.id }).del();
             await ownerQuery('push_subscriptions').insert({ tenant_id: tenantA.tenantId, ...flat(subscription(1)) });
             setWebPushClient(makeFakeWebPush({ [subscription(1).endpoint]: 500 }));
@@ -203,24 +202,29 @@ describe('Push subscriptions', () => {
             const res = await notify();
 
             expect(res.statusCode).to.equal(200);
-            expect(res.result.data).to.equal({ sent: true, recipientCount: 0, pushCount: 0 });
+            expect(res.result.data).to.equal({ sent: true, smsCount: 0, pushCount: 0 });
             expect((await ownerQuery('push_subscriptions').where({ tenant_id: tenantA.tenantId })).length).to.equal(0);
         });
 
-        it('still emails when every push fails', { timeout: 20000 }, async () => {
+        it('still texts when every push fails', { timeout: 20000 }, async () => {
             await ownerQuery('notification_sends').where({ service_id: service.id }).del();
-            await ownerQuery('email_subscribers').insert({ tenant_id: tenantA.tenantId, email: 'push-test@example.com' });
+            await ownerQuery('sms_subscribers').insert({ tenant_id: tenantA.tenantId, phone: '+15555550123', status: 'active', source: 'form', consent_text: 'Text me when you open, please and thanks' });
             await ownerQuery('push_subscriptions').insert({ tenant_id: tenantA.tenantId, ...flat(subscription(1)) });
             setWebPushClient(makeFakeWebPush({ [subscription(1).endpoint]: 500 }));
+            setSmsClient({ send: async () => ({ sid: 'SM1' }) });
+            // Midday in every US time zone, so quiet hours don't apply
+            setNotifyClock(() => new Date('2026-12-20T19:00:00Z'));
 
             try {
                 const res = await notify();
 
                 expect(res.statusCode).to.equal(200);
-                expect(res.result.data).to.equal({ sent: true, recipientCount: 1, pushCount: 0 });
+                expect(res.result.data).to.equal({ sent: true, smsCount: 1, pushCount: 0 });
             }
             finally {
-                await ownerQuery('email_subscribers').where({ tenant_id: tenantA.tenantId }).del();
+                setSmsClient(null);
+                setNotifyClock(null);
+                await ownerQuery('sms_subscribers').where({ tenant_id: tenantA.tenantId }).del();
             }
         });
     });
