@@ -8,6 +8,7 @@ import { getOfferedProductIds, itemUnavailable } from '../service/ServiceAvailab
 import { allocatePickupCode } from './PickupCodeService.js';
 import { sendReceiptEmail } from '../notifications/NotificationService.js';
 import { getQueueEstimate } from '../service/QueueEstimate.js';
+import { normalizePhone } from '../sms/SmsService.js';
 import { getStorefrontUrl } from '../../utils/storefrontUrl.js';
 import { getStripeRefundClient } from '../refunds/stripeRefunds.js';
 import {
@@ -534,6 +535,8 @@ export async function getOrderConfirmation(sessionId, trx = db) {
         status: 'complete',
         pickup_code: order.pickup_code,
         billing_email: order.billing_email,
+        // Whether order alerts will come by text (the number itself never goes to the browser)
+        has_phone: Boolean(normalizePhone(order.billing_phone)),
         items: (order.cart_items || []).map((item) => ({
             id: item.id,
             title: item.product?.title || null,

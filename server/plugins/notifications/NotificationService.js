@@ -213,7 +213,8 @@ export async function sendReceiptEmail({ tenantName, billingEmail, pickupCode, c
         TemplateModel: {
             tenant_name: tenantName,
             pickup_code: String(pickupCode),
-            ready_estimate: formatWaitRange(waitMinutes),
+            // A string or false: the template uses it as a section with {{.}} inside
+            ready_estimate: formatWaitRange(waitMinutes) || false,
             items: (items || []).map((item) => ({
                 name: item.name,
                 quantity: item.quantity,
@@ -263,6 +264,23 @@ export async function sendRefundEmail({ tenantName, billingEmail, pickupCode, cu
 }
 
 /**
+ * The order-ready template's stage wording: "is in the oven" or "is ready". `ready_estimate`
+ * is a string or false, used as a section with {{.}} inside it.
+ */
+export function orderStageWording(stage, waitMinutes = null) {
+    if (stage === 'oven') {
+        return {
+            status: 'is in the oven',
+            headline: 'is in the oven!',
+            hint: 'Head over now so it\'s hot when you get here.',
+            ready_estimate: formatWaitRange(waitMinutes) || false
+        };
+    }
+
+    return { status: 'is ready', headline: 'is ready for pickup!', hint: 'Come grab it while it\'s hot.', ready_estimate: false };
+}
+
+/**
  * Sends the Kitchen Display System's completion notice — order number (pickup_code) plus where
  * to pick it up — when a kitchen ticket is marked 'completed' (CartController.
  * updateKitchenStatusHandler). Same transactional-stream/no-tracking choices as
@@ -275,11 +293,17 @@ export async function sendRefundEmail({ tenantName, billingEmail, pickupCode, cu
  * filled it in yet — the email must still send, just without pretending to know where to
  * pick up, rather than failing the send entirely.
  *
- * @param {{ tenantName: string, billingEmail: string, pickupCode: number,
+ * Also the email fallback for the "in the oven" alert (selloutPizza/specs/010-sms-order-alerts,
+ * kitchenAlerts.js), when the customer can't be texted: `stage` 'oven' swaps the wording and
+ * adds the wait estimate. The wording is passed as plain variables rather than template
+ * conditionals, for the Mustache scoping reason below.
+ *
+ * @param {{ stage?: 'oven'|'ready', tenantName: string, billingEmail: string, pickupCode: number,
+ *   waitMinutes?: number|null,
  *   tenantAddress: { address_line1?: string, address_line2?: string, address_city?: string,
  *     address_state?: string, address_postal_code?: string, address_phone?: string } }} args
  */
-export async function sendOrderReadyEmail({ tenantName, billingEmail, pickupCode, tenantAddress = {} }) {
+export async function sendOrderReadyEmail({ stage = 'ready', tenantName, billingEmail, pickupCode, waitMinutes = null, tenantAddress = {} }) {
     if (!process.env.EMAIL_ORDERS) {
         throw new Error('EMAIL_ORDERS is not set');
     }
@@ -297,6 +321,7 @@ export async function sendOrderReadyEmail({ tenantName, billingEmail, pickupCode
         TemplateModel: {
             tenant_name: tenantName,
             pickup_code: String(pickupCode),
+            ...orderStageWording(stage, waitMinutes),
             address: address ? {
                 line1: address.line1,
                 line2: address.line2,

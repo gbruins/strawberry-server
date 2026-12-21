@@ -1,0 +1,108 @@
+// Text messages through Twilio (selloutPizza/specs/010-sms-order-alerts). Called with fetch
+// against Twilio's REST API rather than the twilio package: sending is one POST, and it keeps
+// the dependency tree small. Tests swap the client with setSmsClient().
+//
+// Env: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and either TWILIO_MESSAGING_SERVICE_SID (the
+// registered A2P 10DLC / toll-free sender pool) or TWILIO_FROM_NUMBER. With none set, texting
+// is off and callers fall back to email.
+
+const TWILIO_API = 'https://api.twilio.com/2010-04-01';
+
+// Twilio's "the recipient replied STOP" error: never retried, the customer opted out
+export const TWILIO_OPTED_OUT = 21610;
+
+
+export class SmsError extends Error {
+    constructor(message, { code = null, status = null } = {}) {
+        super(message);
+        this.name = 'SmsError';
+        this.code = code;
+        this.status = status;
+    }
+}
+
+
+export function isSmsConfigured(env = process.env) {
+    return Boolean(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && (env.TWILIO_MESSAGING_SERVICE_SID || env.TWILIO_FROM_NUMBER));
+}
+
+
+/**
+ * A phone number in E.164 ("+15555550123"), assuming the US for a 10-digit number. Null when
+ * it can't be a real number, so callers fall back to email rather than send to garbage.
+ */
+export function normalizePhone(raw) {
+    const text = String(raw || '').trim();
+    const digits = text.replace(/\D/g, '');
+
+    if (text.startsWith('+')) {
+        return digits.length >= 8 && digits.length <= 15 ? `+${digits}` : null;
+    }
+
+    if (digits.length === 10) {
+        return `+1${digits}`;
+    }
+
+    if (digits.length === 11 && digits.startsWith('1')) {
+        return `+${digits}`;
+    }
+
+    return null;
+}
+
+
+const twilioClient = {
+    async send({ to, body }) {
+        const sid = process.env.TWILIO_ACCOUNT_SID;
+        const auth = Buffer.from(`${sid}:${process.env.TWILIO_AUTH_TOKEN}`).toString('base64');
+        const form = new URLSearchParams({ To: to, Body: body });
+
+        if (process.env.TWILIO_MESSAGING_SERVICE_SID) {
+            form.set('MessagingServiceSid', process.env.TWILIO_MESSAGING_SERVICE_SID);
+        }
+        else {
+            form.set('From', process.env.TWILIO_FROM_NUMBER);
+        }
+
+        const res = await fetch(`${TWILIO_API}/Accounts/${encodeURIComponent(sid)}/Messages.json`, {
+            method: 'POST',
+            headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: form,
+            signal: AbortSignal.timeout(10000)
+        });
+
+        const json = await res.json().catch(() => ({}));
+
+        if (!res.ok) {
+            throw new SmsError(json.message || `Twilio responded ${res.status}`, { code: json.code ?? null, status: res.status });
+        }
+
+        return { sid: json.sid };
+    }
+};
+
+let _client = twilioClient;
+
+// Tests capture texts instead of calling Twilio; passing nothing restores the real client
+export function setSmsClient(client) {
+    _client = client || twilioClient;
+}
+
+
+/**
+ * Sends one text. Throws SmsError when texting is off, the number is unusable, or Twilio
+ * refuses it (`code` TWILIO_OPTED_OUT when the customer replied STOP).
+ */
+export async function sendSms({ to, body }) {
+    if (_client === twilioClient && !isSmsConfigured()) {
+        throw new SmsError('Texting is not configured');
+    }
+
+    const phone = normalizePhone(to);
+
+    if (!phone) {
+        throw new SmsError('Not a usable phone number');
+    }
+
+    return _client.send({ to: phone, body });
+}

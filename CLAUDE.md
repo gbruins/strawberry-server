@@ -119,6 +119,17 @@ Hapi's `auth: { strategies: [a, b] }` only falls through from `a` to `b` when `a
 
 `server/plugins/notifications/NotificationService.js` sends via Postmark. Two stream types: broadcast (`sendOpeningNotification`, inline HTML) vs transactional/outbound (`sendReceiptEmail`, fired synchronously from `CheckoutService.completeCartFromSession()`). Templates are managed in Postmark's dashboard and referenced only by alias string — there's no local templates directory. Provisioning is idempotent (create-or-update-by-alias) via scripts named `scripts/create*Template.js` (e.g. `createReceiptTemplate.js`).
 
+## Order alerts by text (selloutPizza/specs/010-sms-order-alerts)
+
+When a kitchen ticket moves to `in_progress`, the customer gets an "in the oven" alert with the wait estimate. When it moves to `completed`, they get a "ready" alert. This is `server/plugins/kitchen/kitchenAlerts.js`, called from `PUT /cart/kitchen-status`.
+
+- **Send once:** each stage is claimed in the request transaction with a conditional update on `carts.kitchen_oven_alert_sent_at` / `kitchen_ready_alert_sent_at`. A stage never alerts twice, even if a ticket goes back and forward.
+- **After the response:** alerts are sent from `onPostResponse` (registered in the cart plugin).
+- **Text first, then email:** it texts `billing_phone` through Twilio (`server/plugins/sms/SmsService.js`, plain `fetch`, no SDK). It falls back to the `order-ready` email (with stage wording from `orderStageWording`) when there's no usable phone, texting isn't configured, or Twilio refuses. Error 21610 means the customer replied STOP.
+- **Turning it off:** with no `TWILIO_*` env, texting is off and every alert goes by email.
+- **Consent:** the Stripe Checkout consent line is `SMS_CONSENT_TEXT` in `StripeService.js`. Keep it in step with the Twilio sender registration.
+- **Tests:** `setKitchenAlertSenders()` / `setSmsClient()` swap in fakes.
+
 ## Web Push (storefront PWA)
 
 `server/plugins/pushSubscriptions/`: `GET /push/public-key`, `POST /push/subscriptions` (upsert on `(tenant_id, endpoint)`) and `POST /push/unsubscribe` use the store key; `GET /push/subscriptions/count` is admin. `push_subscriptions` has the usual `tenant_isolation` RLS (`20261218120000_push_subscriptions.js`). The unsubscribe is a POST body, not a query string, so the endpoint (which lets anyone push to that browser) stays out of URLs and logs.

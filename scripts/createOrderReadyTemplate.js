@@ -1,20 +1,21 @@
 // Provisions (or updates) the "order-ready" Postmark template used by NotificationService.js's
-// sendOrderReadyEmail() — the Kitchen Display System's completion notice, fired when a kitchen
-// ticket is marked 'completed'. Run once per Postmark server (and again whenever the template
+// sendOrderReadyEmail() — the Kitchen Display System's order alert email, sent when a ticket
+// goes in the oven or is completed and the customer can't be texted (kitchenAlerts.js). The
+// stage wording comes in as variables (orderStageWording). Run once per Postmark server (and again whenever the template
 // content below changes) — idempotent, matched by Alias. See createReceiptTemplate.js, which
 // this deliberately mirrors.
 import postmark from 'postmark';
 
 const TEMPLATE_ALIAS = 'order-ready';
 
-const PREHEADER = 'Your order from {{tenant_name}} is ready — pickup code {{pickup_code}}';
+const PREHEADER = 'Your order from {{tenant_name}} {{status}} — pickup code {{pickup_code}}';
 
 const HTML_BODY = `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Order Ready</title>
+<title>Your Order</title>
 </head>
 <body style="margin:0;padding:0;background-color:#f4f4f4;font-family:Helvetica,Arial,sans-serif;">
 <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">${PREHEADER}</div>
@@ -24,7 +25,9 @@ const HTML_BODY = `<!DOCTYPE html>
 <tr><td style="padding:32px 32px 8px 32px;text-align:center;">
 <p style="margin:0;font-size:14px;color:#666666;">Your order from</p>
 <h1 style="margin:4px 0 0 0;font-size:22px;color:#111111;">{{tenant_name}}</h1>
-<p style="margin:8px 0 0 0;font-size:18px;color:#1a7f37;font-weight:bold;">is ready for pickup!</p>
+<p style="margin:8px 0 0 0;font-size:18px;color:#1a7f37;font-weight:bold;">{{headline}}</p>
+{{#ready_estimate}}<p style="margin:8px 0 0 0;font-size:16px;color:#111111;">Ready in about {{.}}</p>{{/ready_estimate}}
+<p style="margin:8px 0 0 0;font-size:14px;color:#666666;">{{hint}}</p>
 </td></tr>
 <tr><td style="padding:24px 32px;text-align:center;">
 <p style="margin:0 0 8px 0;font-size:14px;color:#666666;text-transform:uppercase;letter-spacing:1px;">Your pickup code</p>
@@ -49,7 +52,9 @@ const HTML_BODY = `<!DOCTYPE html>
 </body>
 </html>`;
 
-const TEXT_BODY = `{{tenant_name}} — Your order is ready!
+const TEXT_BODY = `{{tenant_name}} — Your order {{headline}}
+{{#ready_estimate}}Ready in about {{.}}
+{{/ready_estimate}}{{hint}}
 
 Your pickup code: {{pickup_code}}
 Give this number to our staff when you arrive.
@@ -64,9 +69,9 @@ Pick up at:
 Questions about your order? Just reply to this email.`;
 
 const templateFields = {
-    Name: 'Order Ready',
+    Name: 'Order Alert',
     Alias: TEMPLATE_ALIAS,
-    Subject: 'Your order from {{tenant_name}} is ready — pickup code {{pickup_code}}',
+    Subject: 'Your order from {{tenant_name}} {{status}} — pickup code {{pickup_code}}',
     HtmlBody: HTML_BODY,
     TextBody: TEXT_BODY,
     TemplateType: 'Standard'

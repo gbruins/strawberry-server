@@ -31,7 +31,7 @@ const HTML_BODY = `<!DOCTYPE html>
 <div style="display:inline-block;background-color:#0a2540;color:#ffffff;font-size:48px;font-weight:bold;letter-spacing:4px;padding:16px 32px;border-radius:8px;line-height:1;">{{pickup_code}}</div>
 <p style="margin:12px 0 0 0;font-size:14px;color:#666666;">Give this number to our staff when you arrive.</p>
 {{#ready_estimate}}
-<p style="margin:16px 0 0 0;font-size:16px;font-weight:bold;color:#111111;">Ready in about {{ready_estimate}}</p>
+<p style="margin:16px 0 0 0;font-size:16px;font-weight:bold;color:#111111;">Ready in about {{.}}</p>
 <p style="margin:4px 0 0 0;font-size:13px;color:#666666;">Pizza is best hot, so please come on time!</p>
 {{/ready_estimate}}
 </td></tr>
@@ -67,7 +67,7 @@ Your pickup code: {{pickup_code}}
 Give this number to our staff when you arrive.
 {{#ready_estimate}}
 
-Ready in about {{ready_estimate}}. Pizza is best hot, so please come on time!
+Ready in about {{.}}. Pizza is best hot, so please come on time!
 {{/ready_estimate}}
 
 Order:
