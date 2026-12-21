@@ -47,35 +47,28 @@ export function isValidTwilioRequest({ signature, url, params, authToken }) {
 }
 
 
-function escapeXml(text) {
-    return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-/** TwiML: an empty response, or one reply message */
-export function twiml(message = null) {
-    return `<?xml version="1.0" encoding="UTF-8"?><Response>${message ? `<Message>${escapeXml(message)}</Message>` : ''}</Response>`;
-}
-
-export function confirmedText(tenantNames) {
-    return `You're in! ${tenantNames.join(' and ')} will text you when we open for orders. Reply STOP to opt out.`;
+/**
+ * An empty TwiML response: we never text back ourselves. Twilio's Advanced Opt-Out answers the
+ * keywords (YES/START/UNSTOP with the opt-in message registered for the A2P campaign, STOP and
+ * HELP with its own), so a reply from us would make a second text.
+ */
+export function twiml() {
+    return '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
 }
 
 
 /**
- * Applies one reply. Returns the text to send back, or null.
+ * Applies one reply to the phone's signups. Sends nothing back (see twiml()).
  */
 export async function handleReply({ from, body }, knex = db) {
     const action = replyAction(body);
     const phone = normalizePhone(from);
 
     if (!action || !phone) {
-        return null;
+        return;
     }
 
     const { rows } = await knex.raw('SELECT name FROM sms_subscriber_reply(?, ?) AS name', [phone, action]);
-    const names = rows.map((row) => row.name);
 
-    global.logger.info('SMS reply', { meta: { action, shops: names.length } });
-
-    return action === 'confirm' && names.length ? confirmedText(names) : null;
+    global.logger.info('SMS reply', { meta: { action, shops: rows.length } });
 }
