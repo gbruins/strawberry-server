@@ -1,6 +1,7 @@
 import db from '../../db/knex.js';
 import { getMostClaimedProductId, getRemaining, getSoldOutAt, joinProductType } from './ServiceStock.js';
 import { PIZZA_SLUG } from '../productTypes/builtInProductTypes.js';
+import { isSmsConfigured } from '../sms/SmsService.js';
 
 const serviceFields = ['id', 'start_at', 'end_at', 'notes', 'inventory_count', 'max_per_order'];
 
@@ -81,7 +82,9 @@ export async function buildState(now = new Date(), knex = db, tenantId = null) {
         shop: null,
         service: null,
         next_service: null,
-        most_claimed_product_id: null
+        most_claimed_product_id: null,
+        // Whether the storefront can offer "text me when you open" (smsSubscribers plugin)
+        sms_alerts: isSmsConfigured()
     };
 
     // `tenants` is RLS-isolated to the request's tenant (20261211130000_tenants_row_isolation.js);

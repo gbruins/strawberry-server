@@ -34,9 +34,11 @@ describe('serverExtensions: per-request transaction (onPreHandler/onPreResponse)
                 method: 'POST',
                 path: '/api/v1/_test-only/trx-write',
                 handler: async (request, h) => {
-                    await request.app.trx('email_subscribers').insert({
+                    await request.app.trx('sms_subscribers').insert({
                         tenant_id: request.app.tenantId,
-                        email: request.payload.email
+                        phone: request.payload.phone,
+                        source: 'form',
+                        consent_text: 'test'
                     });
 
                     return h.apiSuccess({ ok: true });
@@ -46,9 +48,11 @@ describe('serverExtensions: per-request transaction (onPreHandler/onPreResponse)
                 method: 'POST',
                 path: '/api/v1/_test-only/trx-write-then-throw',
                 handler: async (request, h) => {
-                    await request.app.trx('email_subscribers').insert({
+                    await request.app.trx('sms_subscribers').insert({
                         tenant_id: request.app.tenantId,
-                        email: request.payload.email
+                        phone: request.payload.phone,
+                        source: 'form',
+                        consent_text: 'test'
                     });
 
                     throw Boom.badRequest('deliberate failure after the write');
@@ -71,34 +75,34 @@ describe('serverExtensions: per-request transaction (onPreHandler/onPreResponse)
     });
 
     it('commits a write made inside the request transaction', { timeout: 15000 }, async () => {
-        const email = `commit-${Date.now()}@example.com`;
+        const phone = `+1555${String(Date.now()).slice(-7)}`;
 
         const res = await server.inject({
             method: 'POST',
             url: '/api/v1/_test-only/trx-write',
             auth: adminAuth(tenant.tenantId),
-            payload: { email }
+            payload: { phone }
         });
 
         expect(res.statusCode).to.equal(200);
 
-        const row = await ownerQuery('email_subscribers').where({ tenant_id: tenant.tenantId, email }).first();
+        const row = await ownerQuery('sms_subscribers').where({ tenant_id: tenant.tenantId, phone }).first();
         expect(row).to.exist();
     });
 
     it('rolls back every write from a request whose handler throws, not just the error itself', { timeout: 15000 }, async () => {
-        const email = `rollback-${Date.now()}@example.com`;
+        const phone = `+1556${String(Date.now()).slice(-7)}`;
 
         const res = await server.inject({
             method: 'POST',
             url: '/api/v1/_test-only/trx-write-then-throw',
             auth: adminAuth(tenant.tenantId),
-            payload: { email }
+            payload: { phone }
         });
 
         expect(res.statusCode).to.equal(400);
 
-        const row = await ownerQuery('email_subscribers').where({ tenant_id: tenant.tenantId, email }).first();
+        const row = await ownerQuery('sms_subscribers').where({ tenant_id: tenant.tenantId, phone }).first();
         expect(row).to.not.exist();
     });
 

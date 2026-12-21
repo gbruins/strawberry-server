@@ -11,7 +11,7 @@ import { loggerPlugin } from './plugins/logger/index.js';
 import { authPlugin } from './plugins/auth/index.js';
 import { basePlugin } from './plugins/base/index.js';
 import { cartPlugin } from './plugins/cart/index.js';
-import { emailSubscribersPlugin } from './plugins/emailSubscribers/index.js';
+import { smsSubscribersPlugin } from './plugins/smsSubscribers/index.js';
 import { kitchenPlugin } from './plugins/kitchen/index.js';
 import { notificationsPlugin } from './plugins/notifications/index.js';
 import { productPlugin } from './plugins/products/index.js';
@@ -120,7 +120,7 @@ export async function init() {
     });
 
     await server.register({
-        plugin: emailSubscribersPlugin,
+        plugin: smsSubscribersPlugin,
         options: {},
         routes: {
             prefix: apiPrefix

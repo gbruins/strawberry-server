@@ -2,43 +2,66 @@ import { expect } from '@hapi/code';
 import Lab from '@hapi/lab';
 import { init } from '../../../index.js';
 import { createTestTenant, suspendTenant, ownerQuery } from '../../../utils/testHelpers.js';
-import db from '../../../db/knex.js';
+import { setSmsClient, SmsError, TWILIO_OPTED_OUT } from '../../sms/SmsService.js';
+import { setNotifyClock } from '../NotificationController.js';
 
 export const lab = Lab.script();
-const { describe, it, before, after } = lab;
+const { describe, it, before, after, beforeEach, afterEach } = lab;
 
-// T016 (specs/005-email-open-alerts/tasks.md): real sends against Postmark's own
-// "POSTMARK_API_TEST" sandbox token — a real API call Postmark's backend recognizes as
-// sandbox/test mode (accepted and processed normally, never actually delivered) — not a
-// mocked client. This exercises the real NotificationService/Postmark integration code path,
-// consistent with this project's established no-mocks testing practice (research.md #2's
-// reasoning about why the send is awaited, not fire-and-forget, is what makes this testable at
-// all — the response only arrives once the real send attempt has resolved one way or the other).
+const CONSENT = 'Get a text when we open for orders. Reply STOP to opt out.';
+
+// POST /services/notify: "we're open" by text to confirmed subscribers.
+// Push is covered in pushSubscriptions' tests.
 describe('POST /api/v1/services/notify', () => {
     let server;
     let tenant;
     let service;
+    let texts;
+    let failFor;
 
-    function adminAuth(tenantId) {
-        return { strategy: 'adminBearer', credentials: { tenant_id: tenantId, role: 'owner', is_platform_staff: false } };
-    }
+    const adminAuth = (tenantId) => ({ strategy: 'adminBearer', credentials: { tenant_id: tenantId, role: 'owner', is_platform_staff: false } });
+    const notify = (id = service.id) => server.inject({ method: 'POST', url: `/api/v1/services/notify?id=${id}`, auth: adminAuth(tenant.tenantId) });
+
+    const subscribe = (rows) => ownerQuery('sms_subscribers').insert(rows.map(([phone, status]) => ({
+        tenant_id: tenant.tenantId, phone, status, source: 'form', consent_text: CONSENT
+    })));
 
     before({ timeout: 20000 }, async () => {
-        process.env.POSTMARK_API_KEY = 'POSTMARK_API_TEST';
-        process.env.EMAIL_INFO = 'test-sender@example.com';
         process.env.STOREFRONT_URL ||= 'http://localhost:5173';
 
         server = await init();
-        tenant = await createTestTenant({ name: 'T016 test tenant' });
+        tenant = await createTestTenant({ name: 'Notify test tenant' });
+        await ownerQuery('tenants').where({ id: tenant.tenantId }).update({ timezone: 'America/Chicago' });
 
         [service] = await ownerQuery('service').insert({
             tenant_id: tenant.tenantId,
-            start_at: new Date(Date.now() + 60 * 60 * 1000),
-            end_at: new Date(Date.now() + 4 * 60 * 60 * 1000),
+            start_at: '2026-12-20T23:00:00Z',
+            end_at: '2026-12-21T02:00:00Z',
             inventory_count: 50
         }).returning('*');
+    });
 
-        await db.raw('SELECT 1');
+    beforeEach(() => {
+        texts = [];
+        failFor = {};
+        setSmsClient({
+            send: async (msg) => {
+                if (failFor[msg.to]) {
+                    throw failFor[msg.to];
+                }
+                texts.push(msg);
+                return { sid: 'SM1' };
+            }
+        });
+        // 1pm in Chicago
+        setNotifyClock(() => new Date('2026-12-20T19:00:00Z'));
+    });
+
+    afterEach(async () => {
+        setSmsClient(null);
+        setNotifyClock(null);
+        await ownerQuery('sms_subscribers').where({ tenant_id: tenant.tenantId }).del();
+        await ownerQuery('notification_sends').where({ tenant_id: tenant.tenantId }).del();
     });
 
     after({ timeout: 10000 }, async () => {
@@ -47,128 +70,84 @@ describe('POST /api/v1/services/notify', () => {
         await server.stop();
     });
 
-    it('returns recipientCount: 0 and succeeds when there are no active subscribers', { timeout: 15000 }, async () => {
-        const res = await server.inject({ method: 'POST', url: `/api/v1/services/notify?id=${service.id}`, auth: adminAuth(tenant.tenantId) });
+    it('succeeds with no record when there are no subscribers', async () => {
+        const res = await notify();
 
         expect(res.statusCode).to.equal(200);
-        expect(res.result.data.sent).to.equal(true);
-        expect(res.result.data.recipientCount).to.equal(0);
-
-        const sends = await ownerQuery('notification_sends').where({ service_id: service.id });
-        expect(sends.length).to.equal(0); // a zero-recipient "send" writes no audit row at all
+        expect(res.result.data).to.equal({ sent: true, smsCount: 0, pushCount: 0 });
+        expect(await ownerQuery('notification_sends').where({ service_id: service.id })).to.have.length(0);
     });
 
-    it('sends to every active subscriber and writes one notification_sends row, and resend adds a second', { timeout: 20000 }, async () => {
-        await ownerQuery('email_subscribers').insert([
-            { tenant_id: tenant.tenantId, email: 'sub1@example.com' },
-            { tenant_id: tenant.tenantId, email: 'sub2@example.com' }
-        ]);
+    it('texts only confirmed subscribers, records the send, and allows a resend', async () => {
+        await subscribe([['+15555550101', 'active'], ['+15555550102', 'active'], ['+15555550103', 'pending'], ['+15555550104', 'opted_out']]);
 
-        const first = await server.inject({ method: 'POST', url: `/api/v1/services/notify?id=${service.id}`, auth: adminAuth(tenant.tenantId) });
+        const first = await notify();
+
         expect(first.statusCode).to.equal(200);
-        expect(first.result.data.recipientCount).to.equal(2);
+        expect(first.result.data).to.equal({ sent: true, smsCount: 2, pushCount: 0 });
+        expect(texts.map((t) => t.to).sort()).to.equal(['+15555550101', '+15555550102']);
+        expect(texts[0].body).to.equal('Notify test tenant is open Sunday, December 20 at 5:00 PM CST - 8:00 PM CST! Order at localhost - pizzas are limited. Reply STOP to opt out.');
 
-        const sendsAfterFirst = await ownerQuery('notification_sends').where({ service_id: service.id });
-        expect(sendsAfterFirst.length).to.equal(1);
-        expect(sendsAfterFirst[0].recipient_count).to.equal(2);
-
-        const second = await server.inject({ method: 'POST', url: `/api/v1/services/notify?id=${service.id}`, auth: adminAuth(tenant.tenantId) });
-        expect(second.statusCode).to.equal(200);
-
-        const sendsAfterSecond = await ownerQuery('notification_sends').where({ service_id: service.id });
-        expect(sendsAfterSecond.length).to.equal(2); // resend, not deduped or blocked
-
-        await ownerQuery('email_subscribers').where({ tenant_id: tenant.tenantId }).del();
-        await ownerQuery('notification_sends').where({ tenant_id: tenant.tenantId }).del();
-    });
-
-    it("surfaces last_notified_at on the service once notified, and excludes an unsubscribed address", { timeout: 20000 }, async () => {
-        await ownerQuery('email_subscribers').insert([
-            { tenant_id: tenant.tenantId, email: 'active@example.com' },
-            { tenant_id: tenant.tenantId, email: 'gone@example.com', status: 'unsubscribed' }
-        ]);
-
-        const notifyRes = await server.inject({ method: 'POST', url: `/api/v1/services/notify?id=${service.id}`, auth: adminAuth(tenant.tenantId) });
-        expect(notifyRes.result.data.recipientCount).to.equal(1); // only the active one
+        const [send] = await ownerQuery('notification_sends').where({ service_id: service.id });
+        expect(send.sms_count).to.equal(2);
 
         const getRes = await server.inject({ method: 'GET', url: `/api/v1/service?id=${service.id}`, auth: adminAuth(tenant.tenantId) });
         expect(getRes.result.data.last_notified_at).to.exist();
 
-        await ownerQuery('email_subscribers').where({ tenant_id: tenant.tenantId }).del();
-        await ownerQuery('notification_sends').where({ tenant_id: tenant.tenantId }).del();
+        await notify();
+        expect(await ownerQuery('notification_sends').where({ service_id: service.id })).to.have.length(2);
     });
 
-    it('rejects a notify attempt for a suspended tenant', { timeout: 15000 }, async () => {
+    it('marks a number Twilio says opted out, and still counts the rest', async () => {
+        await subscribe([['+15555550101', 'active'], ['+15555550102', 'active']]);
+        failFor['+15555550102'] = new SmsError('unsubscribed', { code: TWILIO_OPTED_OUT });
+
+        const res = await notify();
+
+        expect(res.result.data.smsCount).to.equal(1);
+        expect((await ownerQuery('sms_subscribers').where({ phone: '+15555550102' }).first()).status).to.equal('opted_out');
+    });
+
+    it('is 502 with no record when every text fails', async () => {
+        await subscribe([['+15555550101', 'active']]);
+        failFor['+15555550101'] = new Error('Twilio is down');
+
+        const res = await notify();
+
+        expect(res.statusCode).to.equal(502);
+        expect(await ownerQuery('notification_sends').where({ service_id: service.id })).to.have.length(0);
+    });
+
+    it('refuses to text outside 8am-8pm in the shop\'s time zone', async () => {
+        await subscribe([['+15555550101', 'active']]);
+        // 9pm in Chicago
+        setNotifyClock(() => new Date('2026-12-21T03:00:00Z'));
+
+        const res = await notify();
+
+        expect(res.statusCode).to.equal(409);
+        expect(res.result.data.code).to.equal('quiet_hours');
+        expect(texts).to.equal([]);
+    });
+
+    it('rejects a notify attempt for a suspended tenant', async () => {
         await suspendTenant(tenant.tenantId);
 
-        const res = await server.inject({ method: 'POST', url: `/api/v1/services/notify?id=${service.id}`, auth: adminAuth(tenant.tenantId) });
-
-        expect(res.statusCode).to.equal(403);
-
-        await ownerQuery('tenants').where({ id: tenant.tenantId }).update({ status: 'active' });
+        try {
+            expect((await notify()).statusCode).to.equal(403);
+        }
+        finally {
+            await ownerQuery('tenants').where({ id: tenant.tenantId }).update({ status: 'active' });
+        }
     });
 
-    it('writes no notification_sends row when the Postmark send itself fails', { timeout: 15000 }, async () => {
-        await ownerQuery('email_subscribers').insert({ tenant_id: tenant.tenantId, email: 'wontget@example.com' });
+    it('refuses to notify for a service with no scheduled start time', async () => {
+        const [draft] = await ownerQuery('service').insert({ tenant_id: tenant.tenantId, inventory_count: 10 }).returning('*');
+        await subscribe([['+15555550101', 'active']]);
 
-        const originalKey = process.env.POSTMARK_API_KEY;
-        process.env.POSTMARK_API_KEY = 'this-is-not-a-real-postmark-token';
+        expect((await notify(draft.id)).statusCode).to.equal(400);
+        expect(texts).to.equal([]);
 
-        const res = await server.inject({ method: 'POST', url: `/api/v1/services/notify?id=${service.id}`, auth: adminAuth(tenant.tenantId) });
-
-        process.env.POSTMARK_API_KEY = originalKey;
-
-        expect(res.statusCode).to.equal(502);
-
-        const sends = await ownerQuery('notification_sends').where({ service_id: service.id });
-        expect(sends.length).to.equal(0);
-
-        await ownerQuery('email_subscribers').where({ tenant_id: tenant.tenantId }).del();
-    });
-
-    // Found by independent QA review: a batch call that RESOLVES normally with every single
-    // recipient individually rejected by Postmark (distinct from the API call itself throwing,
-    // already covered above) was falling through to writing a notification_sends row and
-    // returning recipientCount: 0 — indistinguishable from the genuine "no subscribers" case,
-    // silently lying to staff that a send reaching nobody had succeeded.
-    it('treats a total per-recipient failure the same as the send itself failing', { timeout: 15000 }, async () => {
-        // Inserted directly (bypassing the app's own email format validation) specifically to
-        // produce addresses Postmark's real API rejects per-recipient rather than up front.
-        await ownerQuery('email_subscribers').insert([
-            { tenant_id: tenant.tenantId, email: 'not-a-valid-address-1' },
-            { tenant_id: tenant.tenantId, email: 'not-a-valid-address-2' }
-        ]);
-
-        const res = await server.inject({ method: 'POST', url: `/api/v1/services/notify?id=${service.id}`, auth: adminAuth(tenant.tenantId) });
-
-        expect(res.statusCode).to.equal(502);
-
-        const sends = await ownerQuery('notification_sends').where({ service_id: service.id });
-        expect(sends.length).to.equal(0);
-
-        await ownerQuery('email_subscribers').where({ tenant_id: tenant.tenantId }).del();
-    });
-
-    // Found by independent QA review: notifying about a service with no start_at scheduled
-    // reached Postmark and produced a real, broken-looking email (the 1969 Unix epoch
-    // formatted in the tenant's zone) sent to real subscribers.
-    it('refuses to notify for a service with no scheduled start time', { timeout: 15000 }, async () => {
-        const [draftService] = await ownerQuery('service').insert({
-            tenant_id: tenant.tenantId,
-            inventory_count: 10
-            // start_at deliberately omitted
-        }).returning('*');
-
-        await ownerQuery('email_subscribers').insert({ tenant_id: tenant.tenantId, email: 'wouldhavegotten@example.com' });
-
-        const res = await server.inject({ method: 'POST', url: `/api/v1/services/notify?id=${draftService.id}`, auth: adminAuth(tenant.tenantId) });
-
-        expect(res.statusCode).to.equal(400);
-
-        const sends = await ownerQuery('notification_sends').where({ service_id: draftService.id });
-        expect(sends.length).to.equal(0);
-
-        await ownerQuery('email_subscribers').where({ tenant_id: tenant.tenantId }).del();
-        await ownerQuery('service').where({ id: draftService.id }).del();
+        await ownerQuery('service').where({ id: draft.id }).del();
     });
 });
