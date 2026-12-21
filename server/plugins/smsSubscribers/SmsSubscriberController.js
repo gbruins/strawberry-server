@@ -88,10 +88,10 @@ export default class SmsSubscriberController extends BaseController {
     /**
      * POST /sms/inbound (Twilio, no auth): a text a customer sent back. Checked against
      * Twilio's signature over TWILIO_INBOUND_URL, the exact URL set on the Twilio number;
-     * the URL can't be rebuilt reliably from behind Render's proxy. Answers in TwiML.
+     * the URL can't be rebuilt reliably from behind Render's proxy. Answers with empty TwiML.
      */
     inboundHandler = async (request, h) => {
-        const respond = (message) => h.response(twiml(message)).type('text/xml');
+        const respond = () => h.response(twiml()).type('text/xml');
 
         try {
             const params = request.payload || {};
@@ -107,12 +107,13 @@ export default class SmsSubscriberController extends BaseController {
                 return h.response(twiml()).type('text/xml').code(403);
             }
 
-            return respond(await handleReply({ from: params.From, body: params.Body }));
+            await handleReply({ from: params.From, body: params.Body });
+            return respond();
         }
         catch (err) {
             global.logger.error(err);
             // Twilio retries nothing on a 200; an empty reply is the safe answer
-            return respond(null);
+            return respond();
         }
     }
 }
