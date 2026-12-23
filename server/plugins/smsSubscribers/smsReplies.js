@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import db from '../../db/knex.js';
-import { normalizePhone } from '../sms/SmsService.js';
+import { normalizePhone, TWILIO_OPTED_OUT } from '../sms/SmsService.js';
 
 // Twilio's webhook for texts customers send back:
 // YES confirms a pending signup, STOP opts out, START opts back in. Twilio itself also honors
@@ -86,4 +86,30 @@ export async function handleReply({ from, body }, knex = db) {
     global.logger.info('SMS reply', { meta: { action, shops: names.length } });
 
     return action === 'confirm' && names.length ? confirmedText(names) : null;
+}
+
+
+/**
+ * One of Twilio's delivery reports (StatusCallback, sent for every status a text goes through).
+ * Only failures matter. Error 21610 means Twilio dropped the text because the phone replied STOP
+ * at some point: its confirmed signups become opted_out (see 20261224120000_sms_delivery_status.js).
+ * Twilio accepts such a text when it's sent and only fails it here, so this is the only way to
+ * learn of it. Other failures are logged.
+ */
+export async function handleDeliveryStatus({ to, status, errorCode }, knex = db) {
+    if (status !== 'failed' && status !== 'undelivered') {
+        return;
+    }
+
+    const code = Number(errorCode) || null;
+    const phone = normalizePhone(to);
+
+    if (code !== TWILIO_OPTED_OUT || !phone) {
+        global.logger.warn('SMS not delivered', { meta: { status, code } });
+        return;
+    }
+
+    const { rows } = await knex.raw('SELECT name FROM sms_subscriber_reply(?, ?) AS name', [phone, 'blocked']);
+
+    global.logger.info('SMS not delivered: number opted out at Twilio', { meta: { shops: rows.length } });
 }

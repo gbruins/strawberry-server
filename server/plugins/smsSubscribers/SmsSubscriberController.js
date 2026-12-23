@@ -1,7 +1,8 @@
 import Boom from '@hapi/boom';
 import BaseController from '../base/BaseController.js';
 import SmsSubscriberService from './SmsSubscriberService.js';
-import { handleReply, isValidTwilioRequest, twiml } from './smsReplies.js';
+import { handleDeliveryStatus, handleReply, isValidTwilioRequest, twiml } from './smsReplies.js';
+import { statusCallbackUrl } from '../sms/SmsService.js';
 import { getClientIp } from '../../utils/clientIp.js';
 import { isSessionId } from '../cart/CheckoutService.js';
 
@@ -115,5 +116,33 @@ export default class SmsSubscriberController extends BaseController {
             // Twilio retries nothing on a 200; an empty reply is the safe answer
             return respond();
         }
+    }
+
+    /**
+     * POST /sms/status (Twilio, no auth): a delivery report for a text we sent, requested per
+     * text with StatusCallback. Signed over statusCallbackUrl() (TWILIO_INBOUND_URL's sibling).
+     */
+    statusHandler = async (request, h) => {
+        try {
+            const params = request.payload || {};
+            const valid = isValidTwilioRequest({
+                signature: request.headers['x-twilio-signature'],
+                url: statusCallbackUrl(),
+                params,
+                authToken: process.env.TWILIO_AUTH_TOKEN
+            });
+
+            if (!valid) {
+                global.logger.warn('SMS delivery report with a bad or missing Twilio signature');
+                return h.response().code(403);
+            }
+
+            await handleDeliveryStatus({ to: params.To, status: params.MessageStatus, errorCode: params.ErrorCode });
+        }
+        catch (err) {
+            global.logger.error(err);
+        }
+
+        return h.response().code(204);
     }
 }

@@ -22,6 +22,28 @@ export class SmsError extends Error {
 }
 
 
+/**
+ * Where Twilio reports each text's delivery (POST /sms/status), next to the reply webhook:
+ * TWILIO_INBOUND_URL with /inbound swapped for /status. Null without it, and then Twilio isn't
+ * asked for reports. Twilio's signature on a report is computed over this exact URL.
+ */
+export function statusCallbackUrl(env = process.env) {
+    const inbound = env.TWILIO_INBOUND_URL;
+
+    return inbound && /\/inbound$/.test(inbound) ? inbound.replace(/\/inbound$/, '/status') : null;
+}
+
+
+/**
+ * The number customers text (START, STOP, HELP), shown on the storefront. TWILIO_FROM_NUMBER;
+ * set it alongside TWILIO_MESSAGING_SERVICE_SID too (texts still go out through the Messaging
+ * Service). Null when texting is off or it isn't set.
+ */
+export function smsNumber(env = process.env) {
+    return isSmsConfigured(env) ? normalizePhone(env.TWILIO_FROM_NUMBER) : null;
+}
+
+
 export function isSmsConfigured(env = process.env) {
     return Boolean(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && (env.TWILIO_MESSAGING_SERVICE_SID || env.TWILIO_FROM_NUMBER));
 }
@@ -72,6 +94,11 @@ const twilioClient = {
         }
         else {
             form.set('From', process.env.TWILIO_FROM_NUMBER);
+        }
+
+        const callback = statusCallbackUrl();
+        if (callback) {
+            form.set('StatusCallback', callback);
         }
 
         const res = await fetch(`${TWILIO_API}/Accounts/${encodeURIComponent(sid)}/Messages.json`, {
