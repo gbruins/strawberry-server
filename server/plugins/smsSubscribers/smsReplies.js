@@ -4,7 +4,9 @@ import { normalizePhone } from '../sms/SmsService.js';
 
 // Twilio's webhook for texts customers send back:
 // YES confirms a pending signup, STOP opts out, START opts back in. Twilio itself also honors
-// STOP/START at the carrier level and sends its own replies to those, so this only answers YES.
+// STOP/START at the carrier level and sends its own replies to those, so this only answers a YES
+// that confirms a signup. (Twilio's opt-in reply only goes to a number that texted STOP before,
+// so it never answers a first YES; YES is kept out of its opt-in keywords so it can't answer twice.)
 //
 // No tenant context: Twilio doesn't know about shops. sms_subscriber_reply() (SECURITY
 // DEFINER, 20261223120000_sms_subscribers.js) changes only the replying phone's rows.
@@ -47,28 +49,41 @@ export function isValidTwilioRequest({ signature, url, params, authToken }) {
 }
 
 
+function escapeXml(text) {
+    return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** TwiML: an empty response, or one reply message */
+export function twiml(message = null) {
+    return `<?xml version="1.0" encoding="UTF-8"?><Response>${message ? `<Message>${escapeXml(message)}</Message>` : ''}</Response>`;
+}
+
 /**
- * An empty TwiML response: we never text back ourselves. Twilio's Advanced Opt-Out answers the
- * keywords (YES/START/UNSTOP with the opt-in message registered for the A2P campaign, STOP and
- * HELP with its own), so a reply from us would make a second text.
+ * The opt-in confirmation, worded as registered for the A2P campaign (and as Twilio's own opt-in
+ * reply to START/UNSTOP in the Messaging Service's Opt-Out Management).
  */
-export function twiml() {
-    return '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
+export function confirmedText(tenantNames) {
+    return `${tenantNames.join(' and ')}: You're in! We'll text you when we open for orders. Msg & data rates may apply. Msg frequency varies. Reply HELP for help, STOP to opt out.`;
 }
 
 
 /**
- * Applies one reply to the phone's signups. Sends nothing back (see twiml()).
+ * Applies one reply to the phone's signups. Returns the text to send back: the opt-in
+ * confirmation when a YES confirmed at least one pending signup, otherwise null (a repeat YES,
+ * STOP and START get no reply from us; Twilio answers STOP/START itself).
  */
 export async function handleReply({ from, body }, knex = db) {
     const action = replyAction(body);
     const phone = normalizePhone(from);
 
     if (!action || !phone) {
-        return;
+        return null;
     }
 
     const { rows } = await knex.raw('SELECT name FROM sms_subscriber_reply(?, ?) AS name', [phone, action]);
+    const names = rows.map((row) => row.name);
 
-    global.logger.info('SMS reply', { meta: { action, shops: rows.length } });
+    global.logger.info('SMS reply', { meta: { action, shops: names.length } });
+
+    return action === 'confirm' && names.length ? confirmedText(names) : null;
 }
