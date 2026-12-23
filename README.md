@@ -201,15 +201,16 @@ dropped.)
 | `POST /api/v1/subscribers` | Store key. Signs a phone up as pending and texts the confirmation. Same answer whatever the number's state, so it can't be used to probe who's subscribed. |
 | `POST /api/v1/subscribers/from-order` | Store key. The same, with the phone from a paid order (by Checkout Session id). |
 | `POST /api/v1/sms/inbound` | Twilio's webhook for replies (YES, STOP, START), checked against `X-Twilio-Signature`. |
+| `POST /api/v1/sms/status` | Twilio's delivery reports (StatusCallback, requested on every text). Error 21610 opts that phone's confirmed signups out. |
 | `GET /api/v1/subscribers` / `GET /api/v1/subscribers/count` | Admin. Lists subscribers / counts confirmed ones. |
 | `DELETE /api/v1/subscriber?id=` | Admin. Opts the number out (not a hard delete). |
 | `POST /api/v1/services/notify?id=` | Admin. "Notify subscribers": texts every confirmed subscriber and pushes to every browser subscription, then records a `notification_sends` row. Refused (409 `quiet_hours`) outside 8am-8pm shop time when there are text subscribers. |
 
 **Twilio setup**:
 
-1. Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_MESSAGING_SERVICE_SID` or `TWILIO_FROM_NUMBER`.
+1. Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_MESSAGING_SERVICE_SID` or `TWILIO_FROM_NUMBER`. Set `TWILIO_FROM_NUMBER` (E.164) even with the Messaging Service: the storefront shows it as the number to text START to.
 2. On the Twilio number (or its Messaging Service), set "A message comes in" to `POST https://<server>/api/v1/sms/inbound`.
-3. Set `TWILIO_INBOUND_URL` to exactly that URL. The signature is computed over it, and it can't be rebuilt reliably from behind Render's proxy.
+3. Set `TWILIO_INBOUND_URL` to exactly that URL. The signature is computed over it, and it can't be rebuilt reliably from behind Render's proxy. Delivery reports go to the same URL ending in `/status` instead of `/inbound`; it's passed with each text, so leave the Messaging Service's "Delivery status callback" empty.
 4. This server replies to a YES that confirms a signup with the opt-in message registered for the A2P campaign:
    `Sellout Pizza: You're in! We'll text you when we open for orders. Msg & data rates may apply. Msg frequency varies. Reply HELP for help, STOP to opt out.`
    Twilio's Advanced Opt-Out answers STOP, HELP, START and UNSTOP. In the Messaging Service's Opt-Out Management, set the same message as the opt-in reply, and keep YES out of the opt-in keywords so a YES never gets two replies. (Twilio only sends its opt-in reply to a number that texted STOP before, so it can't answer a first YES.)

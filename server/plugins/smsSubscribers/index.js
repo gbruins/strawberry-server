@@ -61,6 +61,18 @@ export const smsSubscribersPlugin = {
                 }
             },
 
+            {
+                method: 'POST',
+                path: '/sms/status',
+                options: {
+                    description: 'Twilio delivery reports for texts we sent (StatusCallback)',
+                    auth: false,
+                    payload: { parse: true, allow: 'application/x-www-form-urlencoded' },
+                    plugins: { 'hapi-rate-limit': { enabled: false } },
+                    handler: Ctrl.statusHandler
+                }
+            },
+
             // Admin (default adminBearer): the Subscribers page
             getGenericConfig_SEARCH(Ctrl, { path: '/subscribers' }),
             {

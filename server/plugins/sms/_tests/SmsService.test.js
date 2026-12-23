@@ -1,6 +1,6 @@
 import { expect } from '@hapi/code';
 import Lab from '@hapi/lab';
-import { isSmsConfigured, normalizePhone, sendSms, setSmsClient } from '../SmsService.js';
+import { isSmsConfigured, normalizePhone, sendSms, setSmsClient, smsNumber, statusCallbackUrl } from '../SmsService.js';
 
 export const lab = Lab.script();
 const { describe, it, afterEach } = lab;
@@ -21,6 +21,20 @@ describe('SmsService', () => {
         expect(isSmsConfigured({ TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't' })).to.be.false();
         expect(isSmsConfigured({ TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't', TWILIO_FROM_NUMBER: '+15555550100' })).to.be.true();
         expect(isSmsConfigured({ TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't', TWILIO_MESSAGING_SERVICE_SID: 'MG1' })).to.be.true();
+    });
+
+    it('asks for delivery reports next to the reply webhook, and only when it is set', () => {
+        expect(statusCallbackUrl({ TWILIO_INBOUND_URL: 'https://api.example.com/api/v1/sms/inbound' })).to.equal('https://api.example.com/api/v1/sms/status');
+        expect(statusCallbackUrl({ TWILIO_INBOUND_URL: 'https://api.example.com/hooks/twilio' })).to.be.null();
+        expect(statusCallbackUrl({})).to.be.null();
+    });
+
+    it('shows the number customers text only when texting is on', () => {
+        const env = { TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't', TWILIO_MESSAGING_SERVICE_SID: 'MG1' };
+
+        expect(smsNumber({ ...env, TWILIO_FROM_NUMBER: '(530) 460-4662' })).to.equal('+15304604662');
+        expect(smsNumber(env)).to.be.null();
+        expect(smsNumber({ TWILIO_FROM_NUMBER: '+15304604662' })).to.be.null();
     });
 
     it('sends to the normalized number, and refuses an unusable one', async () => {

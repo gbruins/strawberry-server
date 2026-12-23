@@ -12,6 +12,7 @@ const { describe, it, before, after, beforeEach, afterEach } = lab;
 
 const CONSENT = 'Get a text when we open for orders. Msg & data rates may apply. Reply STOP to opt out.';
 const INBOUND_URL = 'https://api.example.com/api/v1/sms/inbound';
+const STATUS_URL = 'https://api.example.com/api/v1/sms/status';
 
 // "We're open" text signups
 describe('SMS subscribers', () => {
@@ -37,6 +38,21 @@ describe('SMS subscribers', () => {
             headers: {
                 'content-type': 'application/x-www-form-urlencoded',
                 'x-twilio-signature': signature ?? twilioSignature(process.env.TWILIO_AUTH_TOKEN, INBOUND_URL, params)
+            },
+            payload: querystring.stringify(params)
+        });
+    };
+
+    // A Twilio delivery report for a text to `to`
+    const report = (to, status, errorCode, { signature } = {}) => {
+        const params = { To: to, MessageStatus: status, MessageSid: 'SM123', ...(errorCode ? { ErrorCode: String(errorCode) } : {}) };
+
+        return server.inject({
+            method: 'POST',
+            url: '/api/v1/sms/status',
+            headers: {
+                'content-type': 'application/x-www-form-urlencoded',
+                'x-twilio-signature': signature ?? twilioSignature(process.env.TWILIO_AUTH_TOKEN, STATUS_URL, params)
             },
             payload: querystring.stringify(params)
         });
@@ -149,6 +165,48 @@ describe('SMS subscribers', () => {
         await reply('+15555550177', 'STOP');
         await reply('+15555550177', 'START');
         expect((await row('+15555550177')).status).to.equal('opted_out');
+    });
+
+    it('confirms a pending signup on START (what the site says to text when "Reply YES" never came)', async () => {
+        await signup('5555550123');
+        await signup('5555550123', other);
+
+        const start = await reply('+15555550123', 'Start');
+
+        expect(start.payload).to.not.include('<Message>');
+        expect((await row('+15555550123')).status).to.equal('active');
+        expect((await row('+15555550123')).confirmed_at).to.be.a.date();
+        expect((await row('+15555550123', other)).status).to.equal('active');
+    });
+
+    it('opts a confirmed number out when Twilio reports it unsubscribed (21610), and leaves pending ones', async () => {
+        await signup('5555550123');
+        await signup('5555550123', other);
+        await reply('+15555550123', 'YES');
+        await signup('5555550177');
+
+        const res = await report('+15555550123', 'undelivered', 21610);
+        expect(res.statusCode).to.equal(204);
+        expect((await row('+15555550123')).status).to.equal('opted_out');
+        expect((await row('+15555550123')).opted_out_at).to.be.a.date();
+        expect((await row('+15555550123', other)).status).to.equal('opted_out');
+
+        await report('+15555550177', 'failed', 21610);
+        expect((await row('+15555550177')).status).to.equal('pending');
+
+        // Texting START afterwards brings the confirmed signups back
+        await reply('+15555550123', 'START');
+        expect((await row('+15555550123')).status).to.equal('active');
+    });
+
+    it('ignores delivery reports that aren\'t an opt-out, and forged ones', async () => {
+        await signup('5555550123');
+        await reply('+15555550123', 'YES');
+
+        expect((await report('+15555550123', 'delivered')).statusCode).to.equal(204);
+        expect((await report('+15555550123', 'undelivered', 30003)).statusCode).to.equal(204);
+        expect((await report('+15555550123', 'failed', 21610, { signature: 'not-the-signature' })).statusCode).to.equal(403);
+        expect((await row('+15555550123')).status).to.equal('active');
     });
 
     it('ignores a reply with a bad signature, and other words', async () => {
