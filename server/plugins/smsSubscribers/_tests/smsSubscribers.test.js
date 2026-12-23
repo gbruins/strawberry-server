@@ -113,7 +113,7 @@ describe('SMS subscribers', () => {
         expect((await row('+15555550123')).status).to.equal('active');
     });
 
-    it('confirms on YES without texting back (Twilio sends the opt-in reply), and only for the phone that replied', async () => {
+    it('confirms on YES with the opt-in reply, only for the phone that replied, and only once', async () => {
         await signup('5555550123');
         await signup('5555550199');
 
@@ -121,10 +121,14 @@ describe('SMS subscribers', () => {
 
         expect(res.statusCode).to.equal(200);
         expect(res.headers['content-type']).to.include('text/xml');
-        expect(res.payload).to.not.include('<Message>');
+        expect(res.payload).to.include(`<Message>Sellout Pizza: You're in! We'll text you when we open for orders. Msg frequency varies. Msg &amp; data rates may apply. Reply HELP for help, STOP to opt out.</Message>`);
         expect((await row('+15555550123')).status).to.equal('active');
         expect((await row('+15555550123')).confirmed_at).to.be.a.date();
         expect((await row('+15555550199')).status).to.equal('pending');
+
+        const again = await reply('+15555550123', 'YES');
+        expect(again.statusCode).to.equal(200);
+        expect(again.payload).to.not.include('<Message>');
     });
 
     it('opts out on STOP for every shop, and START restores only confirmed signups', async () => {
@@ -138,7 +142,8 @@ describe('SMS subscribers', () => {
         expect((await row('+15555550123')).status).to.equal('opted_out');
         expect((await row('+15555550123', other)).status).to.equal('opted_out');
 
-        await reply('+15555550123', 'START');
+        const start = await reply('+15555550123', 'START');
+        expect(start.payload).to.not.include('<Message>');
         expect((await row('+15555550123')).status).to.equal('active');
 
         await reply('+15555550177', 'STOP');
