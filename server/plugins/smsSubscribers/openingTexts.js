@@ -3,7 +3,7 @@ import { displayHost, formatWindow } from '../notifications/NotificationService.
 import { sendSms, SmsError, TWILIO_OPTED_OUT } from '../sms/SmsService.js';
 
 // The "we're open" text to every active subscriber,
-// sent from POST /services/notify alongside Web Push.
+// sent from POST /services/notify.
 
 const CONCURRENCY = 10;
 

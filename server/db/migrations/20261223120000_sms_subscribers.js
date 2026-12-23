@@ -3,7 +3,7 @@
 // - sms_subscribers: one row per phone per tenant. A signup starts 'pending' and only becomes
 //   'active' once the customer replies YES to the confirmation text; STOP makes it 'opted_out'.
 //   consent_text / consented_at / ip / user_agent record what they agreed to, and confirmed_at
-//   when. Same tenant_isolation RLS block as push_subscriptions.
+//   when. Same tenant_isolation RLS block as push_subscriptions (since dropped).
 // - sms_subscriber_reply(): a narrow SECURITY DEFINER bypass for Twilio's reply webhook, which
 //   has no tenant context (like unsubscribe_by_token did for email). It only ever changes the
 //   status of rows for the one phone that replied, and returns the shops whose rows it changed.

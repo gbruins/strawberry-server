@@ -11,7 +11,6 @@ const { describe, it, before, after, beforeEach, afterEach } = lab;
 const CONSENT = 'Get a text when we open for orders. Reply STOP to opt out.';
 
 // POST /services/notify: "we're open" by text to confirmed subscribers.
-// Push is covered in pushSubscriptions' tests.
 describe('POST /api/v1/services/notify', () => {
     let server;
     let tenant;
@@ -74,7 +73,7 @@ describe('POST /api/v1/services/notify', () => {
         const res = await notify();
 
         expect(res.statusCode).to.equal(200);
-        expect(res.result.data).to.equal({ sent: true, smsCount: 0, pushCount: 0 });
+        expect(res.result.data).to.equal({ sent: true, smsCount: 0 });
         expect(await ownerQuery('notification_sends').where({ service_id: service.id })).to.have.length(0);
     });
 
@@ -84,7 +83,7 @@ describe('POST /api/v1/services/notify', () => {
         const first = await notify();
 
         expect(first.statusCode).to.equal(200);
-        expect(first.result.data).to.equal({ sent: true, smsCount: 2, pushCount: 0 });
+        expect(first.result.data).to.equal({ sent: true, smsCount: 2 });
         expect(texts.map((t) => t.to).sort()).to.equal(['+15555550101', '+15555550102']);
         expect(texts[0].body).to.equal('Notify test tenant is open Sunday, December 20 at 5:00 PM CST - 8:00 PM CST! Order at localhost - pizzas are limited. Reply STOP to opt out.');
 
