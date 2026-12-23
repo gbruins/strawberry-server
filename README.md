@@ -211,7 +211,7 @@ dropped.)
 2. On the Twilio number (or its Messaging Service), set "A message comes in" to `POST https://<server>/api/v1/sms/inbound`.
 3. Set `TWILIO_INBOUND_URL` to exactly that URL. The signature is computed over it, and it can't be rebuilt reliably from behind Render's proxy.
 4. This server replies to a YES that confirms a signup with the opt-in message registered for the A2P campaign:
-   `Sellout Pizza: You're in! We'll text you when we open for orders. Msg frequency varies. Msg & data rates may apply. Reply HELP for help, STOP to opt out.`
+   `Sellout Pizza: You're in! We'll text you when we open for orders. Msg & data rates may apply. Msg frequency varies. Reply HELP for help, STOP to opt out.`
    Twilio's Advanced Opt-Out answers STOP, HELP, START and UNSTOP. In the Messaging Service's Opt-Out Management, set the same message as the opt-in reply, and keep YES out of the opt-in keywords so a YES never gets two replies. (Twilio only sends its opt-in reply to a number that texted STOP before, so it can't answer a first YES.)
 
 ## Multi-tenancy (specs/004-multi-tenant-supabase)

@@ -121,7 +121,7 @@ describe('SMS subscribers', () => {
 
         expect(res.statusCode).to.equal(200);
         expect(res.headers['content-type']).to.include('text/xml');
-        expect(res.payload).to.include(`<Message>Sellout Pizza: You're in! We'll text you when we open for orders. Msg frequency varies. Msg &amp; data rates may apply. Reply HELP for help, STOP to opt out.</Message>`);
+        expect(res.payload).to.include(`<Message>Sellout Pizza: You're in! We'll text you when we open for orders. Msg &amp; data rates may apply. Msg frequency varies. Reply HELP for help, STOP to opt out.</Message>`);
         expect((await row('+15555550123')).status).to.equal('active');
         expect((await row('+15555550123')).confirmed_at).to.be.a.date();
         expect((await row('+15555550199')).status).to.equal('pending');

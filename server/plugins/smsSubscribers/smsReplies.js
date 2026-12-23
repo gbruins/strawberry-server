@@ -63,7 +63,7 @@ export function twiml(message = null) {
  * reply to START/UNSTOP in the Messaging Service's Opt-Out Management).
  */
 export function confirmedText(tenantNames) {
-    return `${tenantNames.join(' and ')}: You're in! We'll text you when we open for orders. Msg frequency varies. Msg & data rates may apply. Reply HELP for help, STOP to opt out.`;
+    return `${tenantNames.join(' and ')}: You're in! We'll text you when we open for orders. Msg & data rates may apply. Msg frequency varies. Reply HELP for help, STOP to opt out.`;
 }
 
 
