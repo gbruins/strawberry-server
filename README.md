@@ -204,7 +204,7 @@ dropped.)
 | `POST /api/v1/sms/status` | Twilio's delivery reports (StatusCallback, requested on every text). Error 21610 opts that phone's confirmed signups out. |
 | `GET /api/v1/subscribers` / `GET /api/v1/subscribers/count` | Admin. Lists subscribers / counts confirmed ones. |
 | `DELETE /api/v1/subscriber?id=` | Admin. Opts the number out (not a hard delete). |
-| `POST /api/v1/services/notify?id=` | Admin. "Notify subscribers": texts every confirmed subscriber and pushes to every browser subscription, then records a `notification_sends` row. Refused (409 `quiet_hours`) outside 8am-8pm shop time when there are text subscribers. |
+| `POST /api/v1/services/notify?id=` | Admin. "Notify subscribers": texts every confirmed subscriber, then records a `notification_sends` row. Refused (409 `quiet_hours`) outside 8am-8pm shop time when there are text subscribers. |
 
 **Twilio setup**:
 

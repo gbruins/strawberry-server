@@ -16,7 +16,6 @@ import { kitchenPlugin } from './plugins/kitchen/index.js';
 import { notificationsPlugin } from './plugins/notifications/index.js';
 import { productPlugin } from './plugins/products/index.js';
 import { productTypesPlugin } from './plugins/productTypes/index.js';
-import { pushSubscriptionsPlugin } from './plugins/pushSubscriptions/index.js';
 import { refundsPlugin } from './plugins/refunds/index.js';
 import { leaderboardPlugin } from './plugins/leaderboard/index.js';
 import { reportsPlugin } from './plugins/reports/index.js';
@@ -138,14 +137,6 @@ export async function init() {
 
     await server.register({
         plugin: notificationsPlugin,
-        options: {},
-        routes: {
-            prefix: apiPrefix
-        }
-    });
-
-    await server.register({
-        plugin: pushSubscriptionsPlugin,
         options: {},
         routes: {
             prefix: apiPrefix
