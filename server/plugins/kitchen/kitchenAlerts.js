@@ -31,16 +31,18 @@ export function setKitchenAlertSenders(senders) {
 /** The text for a stage. Kept short: one SMS segment where possible. */
 export function alertText({ stage, tenantName, pickupCode, waitMinutes, tenantAddress }) {
     const name = tenantName || 'Your pizza';
+    // Early in the text, so it shows in the notification preview: customers forget they need it
+    const showCode = `Show this code at pickup: ${pickupCode}.`;
 
     if (stage === 'ready') {
-        return `${name}: Order #${pickupCode} is ready! Come grab it while it's hot.`;
+        return `${name}: Your order is ready! ${showCode} Come grab it while it's hot.`;
     }
 
     const range = formatWaitRange(waitMinutes);
     const address = formatTenantAddress(tenantAddress || {});
     const where = address ? ` Pick up at ${[address.line1, address.cityStateZip].filter(Boolean).join(', ')}.` : '';
 
-    return `${name}: Your order #${pickupCode} is in the oven!${range ? ` Ready in about ${range}.` : ''}`
+    return `${name}: Your order is in the oven! ${showCode}${range ? ` Ready in about ${range}.` : ''}`
         + ` Head over now so it's hot when you get here.${where} Reply STOP to opt out.`;
 }
 
