@@ -109,8 +109,8 @@ describe('Kitchen order alerts', () => {
 
         expect(texts).to.have.length(2);
         expect(texts[0].to).to.equal('(555) 555-0123');
-        expect(texts[0].body).to.equal('Sellout Pizza: Your order #7 is in the oven! Ready in about 5–10 minutes. Head over now so it\'s hot when you get here. Pick up at 1 Oven Way, Portland. Reply STOP to opt out.');
-        expect(texts[1].body).to.equal('Sellout Pizza: Order #7 is ready! Come grab it while it\'s hot.');
+        expect(texts[0].body).to.equal('Sellout Pizza: Your order is in the oven! Show this code at pickup: 7. Ready in about 5–10 minutes. Head over now so it\'s hot when you get here. Pick up at 1 Oven Way, Portland. Reply STOP to opt out.');
+        expect(texts[1].body).to.equal('Sellout Pizza: Your order is ready! Show this code at pickup: 7. Come grab it while it\'s hot.');
         expect(emails).to.equal([]);
     });
 
@@ -166,6 +166,6 @@ describe('Kitchen order alerts', () => {
 
     it('leaves the wait out of the text when there is no estimate, and the address when there is none', () => {
         expect(alertText({ stage: 'oven', tenantName: 'Sellout Pizza', pickupCode: 3, waitMinutes: null, tenantAddress: {} }))
-            .to.equal('Sellout Pizza: Your order #3 is in the oven! Head over now so it\'s hot when you get here. Reply STOP to opt out.');
+            .to.equal('Sellout Pizza: Your order is in the oven! Show this code at pickup: 3. Head over now so it\'s hot when you get here. Reply STOP to opt out.');
     });
 });
