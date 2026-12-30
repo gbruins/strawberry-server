@@ -9,6 +9,10 @@ export const SMS_CONSENT_TEXT = {
     }
 };
 
+// Hides Stripe's "Pay with Link" button, which most customers don't recognize, so the card form
+// comes first. Apple Pay and Google Pay are not affected.
+const WALLET_OPTIONS = { link: { display: 'never' } };
+
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 
 /*****************
@@ -247,6 +251,7 @@ async function createCheckoutSession({
             // Cards only. This also means a completed session is always paid, so the
             // webhook doesn't need to handle delayed-payment events.
             payment_method_types: ['card'],
+            wallet_options: WALLET_OPTIONS,
             line_items: lineItems,
             mode,
             success_url: successUrl,
@@ -306,6 +311,7 @@ async function createEmbeddedCheckoutSession({
             // this account's actual pinned version accepts.
             ui_mode: 'embedded',
             payment_method_types: ['card'],
+            wallet_options: WALLET_OPTIONS,
             line_items: lineItems,
             mode,
             return_url: returnUrl,
